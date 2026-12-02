@@ -8,7 +8,8 @@
   "enable_gpu": true,
   "enable_internet": true,
   "dataset_sources": [
-    "hunghoang111445121/llama-server-cuda"
+    "hunghoang111445121/llama-server-cuda",
+    "hunghoang111445121/kgu-nba"
   ],
   "competition_sources": [],
   "kernel_sources": []

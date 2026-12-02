@@ -45,6 +45,22 @@ def build_llm_judge(name: str, batch: int | None = 1, gate: float | None = None,
     raise SystemExit(f"unknown judge {name}")
 
 
+def relink_mentions(examples: list, entity_set: set[str], with_before: bool = False) -> dict:
+    """Thay `mentioned` (nhãn text_mentioned_entities của bộ dữ liệu) bằng các tên thực thể TÌM ĐƯỢC TRONG TIN: mỗi từ của
+    tin có trong tập thực thể cho trước là một thực thể được nhắc. `with_before`: tập thực thể của từng tin gồm thêm các thực
+    thể của KG-trước của tin đó (KG là đầu vào). Trả về thống kê so với nhãn: số tin thiếu thực thể, số thực thể thiếu/thừa."""
+    stat = {"items_missing": 0, "entities_missing": 0, "entities_extra": 0}
+    for ex in examples:
+        known = entity_set | {e for h, _, t in ex.before for e in (h, t)} if with_before else entity_set
+        found = list(dict.fromkeys(tok for tok in ex.text.split() if tok in known))
+        gold = set(ex.mentioned)
+        stat["items_missing"] += bool(gold - set(found))
+        stat["entities_missing"] += len(gold - set(found))
+        stat["entities_extra"] += len(set(found) - gold)
+        ex.mentioned = found
+    return stat
+
+
 def effective_max_calls(judge_name: str, max_calls: int) -> int:
     """K thực dùng: hệ so sánh 1 bước (--judge naive) không dùng khoanh vùng nên luôn chỉ một lần gọi."""
     return 1 if judge_name == "naive" else max(1, max_calls)
@@ -165,18 +181,35 @@ def main() -> None:
     ap.add_argument("--max-calls", type=int, default=1,
                     help="K của Thuật toán khoanh vùng đệ quy (Chương 3): số lần gọi tối đa; lần gọi k khoanh vùng quanh "
                          "các thay đổi vừa ghi ở lần k-1. Mặc định 1 = một lần gọi (các số đã báo cáo); --judge naive luôn 1")
+    ap.add_argument("--entities", choices=["gold", "train", "vocab"], default="gold",
+                    help="(NBA) nguồn thực thể được nhắc của mỗi tin: gold = nhãn text_mentioned_entities (mặc định); "
+                         "train = tên tìm được trong tin, đối chiếu với thực thể của tập train cộng KG-trước của tin, tập quan "
+                         "hệ cũng lấy từ tập train; vocab = như train nhưng đối chiếu với entity2id.txt và relation2id.txt")
     ap.add_argument("--naive-max-triples", type=int, default=80,
                     help="--judge naive: số triple 1 bước tối đa đưa vào prompt (vượt → lấy mẫu đều theo thực thể tham gia)")
     args = ap.parse_args()
     max_calls = effective_max_calls(args.judge, args.max_calls)
+    mention_stat: dict | None = None
 
     if args.jsonl is not None:
         from kgu.data.jsonl import load_jsonl
         examples, relations, _ = load_jsonl(args.jsonl, limit=args.limit)
         args.split = args.jsonl.stem
     else:
-        relations = Vocab.load(args.data_dir).relations
+        vocab = Vocab.load(args.data_dir)
+        relations = vocab.relations
         examples = load_split(args.data_dir, args.split, limit=args.limit)
+        if args.entities == "train":                    # tập thực thể và tập quan hệ lấy từ tập train
+            train = load_split(args.data_dir, "train")
+            triples = [tr for ex in train for tr in (ex.before | ex.after)]
+            ents = {e for h, _, t in triples for e in (h, t)} | {e for ex in train for e in ex.mentioned}
+            seen_rels = {r for _, r, _ in triples}
+            relations = [r for r in relations if r in seen_rels]
+            mention_stat = relink_mentions(examples, ents, with_before=True)
+            mention_stat.update(n_entities=len(ents), n_relations=len(relations))
+        elif args.entities == "vocab":                  # tập thực thể và tập quan hệ của cả bộ dữ liệu
+            mention_stat = relink_mentions(examples, set(vocab.entity.values()))
+            mention_stat.update(n_entities=len(vocab.entity), n_relations=len(relations))
 
     seed = load_seed_call1(args.seed_call1) if args.seed_call1 else None
 
@@ -243,7 +276,13 @@ def main() -> None:
         tag = f"{args.extractor}+naive1hop[max={args.naive_max_triples}]"
     if max_calls != 1:                                          # tag cũ giữ nguyên khi K = 1
         tag += f"[K={max_calls}]"
+    if args.entities != "gold":
+        tag += f"[entities={args.entities}]"
     s = summarize_run(records, time.time() - t0, tag, args.split, max_calls=max_calls)
+    if mention_stat is not None:                                # thực thể tìm trong tin so với nhãn của bộ dữ liệu
+        s["mentions_vs_gold"] = mention_stat
+    if args.extractor == "llm":
+        s["extractor_dropped"] = sum(r.get("n_dropped", 0) for r in records if "error" not in r)
     if judges:
         s["n_gated"] = sum(j.n_gated for j in judges)           # mẫu bị cổng cấu trúc chặn, không hỏi LLM
         s["n_off_menu"] = sum(j.n_off_menu for j in judges)     # mục add LLM trả về ngoài "lựa chọn hợp lệ"

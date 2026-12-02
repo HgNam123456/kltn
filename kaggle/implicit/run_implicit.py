@@ -239,13 +239,19 @@ elif JOB == "nba":
     assert nba, "không thấy dataset kgu-nba trong /kaggle/input"
     cfgs = os.environ.get("IMPLICIT_NBA_CFGS", "none,oracle,llm_gate").split(",")
     scale = float(os.environ.get("IMPLICIT_NBA_SCALE", "1"))
+    pipe = "--judge llm --judge-batch 1 --judge-gate 0.5 --judge-gate-sides add"   # pipeline hiện tại: vế cắt không lọc
     for cfg, judge, max_h in (("none", "--judge none", 0.5), ("oracle", "--judge oracle", 0.5),
                               ("llm_gate", "--judge llm --judge-batch 1 --judge-gate 0.5", 3.0 * scale),
-                              ("llm_nogate", "--judge llm --judge-batch 1", 3.0 * scale)):
+                              ("llm_nogate", "--judge llm --judge-batch 1", 3.0 * scale),
+                              ("pipe", pipe, 3.0 * scale),                         # thay đổi trực tiếp lấy từ nhãn
+                              # thay đổi trực tiếp do LLM trích từ tin; thực thể tìm trong tin theo tập thực thể cho trước
+                              ("e2e_train", f"--extractor llm --entities train {pipe}", 3.0 * scale),
+                              ("e2e_vocab", f"--extractor llm --entities vocab {pipe}", 3.0 * scale)):
         if cfg not in cfgs:
             continue
-        name = f"nba_test_goldexp_{cfg}"
-        timed(name, f"cd {KLTN} && python -u scripts/run_eval.py --data-dir {nba} --split test --extractor gold_explicit "
+        name = f"nba_test_{cfg}" if cfg.startswith("e2e") else f"nba_test_goldexp_{cfg}"
+        extractor = "" if "--extractor" in judge else "--extractor gold_explicit "
+        timed(name, f"cd {KLTN} && python -u scripts/run_eval.py --data-dir {nba} --split test {extractor}"
                     f"{judge} --workers {WORKERS} --out {OUT}/{name}.jsonl",
               {**ENV, "KGU_LLM_LOG": f"{OUT}/logs/{name}.llm.jsonl"}, max_h=max_h)
 elif JOB == "synth":
