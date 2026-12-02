@@ -114,8 +114,6 @@ Trả về invalidate = danh sách số i của các mẫu mà fact KHÔNG CÒN 
   vừa tách khỏi Q; X vẫn nối với cả P lẫn Q trước khi phán.
 - Fact "X r P" sai khi r chỉ có nghĩa lúc X và P cùng nhóm Q, mà P vừa tách khỏi Q (vd. đồng đội, cùng công ty).
 - Fact "X r G" với G là nhóm của X KHÔNG sai chỉ vì G vừa tách khỏi một người khác (X vẫn thuộc G).
-- "trong KG: N% cặp r cùng chung hàng xóm qua r0" là bằng chứng đo được: N cao (≈100%) → r đi kèm cùng nhóm
-  qua r0, fact phụ thuộc cạnh vừa vô hiệu → thường sai. N thấp (≈0%) → r độc lập → thường giữ.
 - Fact SỰ KIỆN LỊCH SỬ (đã ghi bàn, đã vô địch, sinh tại) LUÔN đúng.
 - reasoning: 1–2 câu ngắn, trả lời từng fact rồi kết luận.
 
@@ -123,16 +121,13 @@ VÍ DỤ (miền khác): tin "Messi rời Barca sang Inter", đã áp INVALIDATE
   [C0] "Pedri plays_for Barca" — đại diện cho nhóm 2 X: Pedri, Gavi
     - X = Pedri: không tham gia, không rời đi
     - Barca vừa tách khỏi Messi (qua plays_for)
-    - trong KG: 0% cặp plays_for cùng chung hàng xóm qua plays_for
   [C1] "Messi teammate Pedri" — đại diện cho nhóm 2 X: Pedri, Gavi
     - X = Pedri: không tham gia, không rời đi
     - Messi vừa tách khỏi Barca (qua plays_for)
-    - trong KG: 100% cặp teammate cùng chung hàng xóm qua plays_for
   [C2] "Pedri close_friend Messi" — đại diện cho nhóm 1 X: Messi
     - X = Messi: không tham gia, không rời đi
     - Messi vừa tách khỏi Barca (qua plays_for)
-    - trong KG: 40% cặp close_friend cùng chung hàng xóm qua plays_for
-  Kết quả đúng: {"reasoning": "C0 đúng: Pedri vẫn thuộc Barca, plays_for độc lập (0%). C1 sai: đồng đội luôn đi kèm cùng CLB (100%), Messi đã rời Barca. C2 đúng: bạn thân không phụ thuộc CLB (40%, không phải quy luật).",
+  Kết quả đúng: {"reasoning": "C0 đúng: Pedri vẫn thuộc Barca, việc Messi rời đi không đổi điều đó. C1 sai: đồng đội chỉ đúng khi cùng CLB, Messi đã rời Barca. C2 đúng: bạn thân không phụ thuộc CLB.",
                  "invalidate": [1]}"""
 
 SYSTEM_ADD = _COMMON + """
@@ -254,11 +249,8 @@ class LLMJudge:
         fact = f"{p.participant} {p.r} {x0}" if p.direction == "subject_first" else f"{x0} {p.r} {p.participant}"
         lines = [f'[C{i}] "{fact}" — đại diện cho nhóm {len(p.members)} X: {_examples(p.hubs, self.n_examples)}',
                  f"  - X = {x0}: không tham gia, không rời đi"]
-        cuts = self._detached(p, ctx)
-        for q, r0 in cuts:
+        for q, r0 in self._detached(p, ctx):                            # thông tin duy nhất kèm theo ở vế cắt (Chương 3, bước 5)
             lines.append(f"  - {p.participant} vừa tách khỏi {q} (qua {r0})")
-        for r0 in sorted({r0 for _, r0 in cuts}):
-            lines.append(f"  - trong KG: {self._cooccur(p.r, r0, ctx) * 100:.0f}% cặp {p.r} cùng chung hàng xóm qua {r0}")
         return lines
 
     def _cooccur(self, r: str, r0: str, ctx: JudgeContext, max_edges: int = 2000) -> float:

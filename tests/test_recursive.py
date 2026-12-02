@@ -134,21 +134,19 @@ def test_later_calls_skip_seen_candidates_and_edges_written_for_this_text():
     res = run_example(ex, GoldExplicitExtractor(), judge, RELS, max_calls=3)
     assert len(judge.ctxs) >= 2
     seen_cut, seen_pairs, written = set(), set(), {o.triple for o in res.explicit_ops}
-    refiltered = 0
     for ctx, raw, loc in zip(judge.ctxs, judge.raw, res.locs):
         assert ctx.loc is loc and ctx.direct_ops == res.explicit_ops
         assert not (loc.cut_triples & seen_cut)                     # không xét lại ứng viên cắt
         assert not (loc.add_pairs & seen_pairs)                     # không xét lại cặp ứng viên sinh
         assert not (loc.cut_triples & written)                      # không cắt cạnh đã ghi khi xử lý bản tin này
-        refiltered += len(raw.cut_triples - loc.cut_triples) + len(raw.add_pairs - loc.add_pairs)
+        assert loc.cut_triples <= raw.cut_triples and loc.add_pairs <= raw.add_pairs
         seen_cut |= loc.cut_triples
         seen_pairs |= loc.add_pairs
         written |= {o.triple for o, k in zip(res.judged_ops, res.judged_rounds) if k == ctx.call}
-    assert refiltered > 0                                           # bộ lọc thật sự loại được ứng viên
-    raw2 = judge.raw[1].cut_triples
-    assert ("x", MEMBER, "D1") in raw2 and ("x", MEMBER, "D1") not in res.locs[1].cut_triples   # đã xét ở lần 1
-    assert ("e", MEMBER, "D2") in raw2 and ("e", MEMBER, "D2") not in res.locs[1].cut_triples   # cạnh vừa thêm
-    assert ("D2", PART, "C2") in res.locs[1].cut_triples                                        # ứng viên mới thật
+    # lần 2: tam giác quanh cạnh (e, works_for, C1) vừa cắt ở lần 1, khép bởi A (e based_in A, C1 headquartered_in A)
+    assert ("e", BASED, "A") in res.locs[1].cut_triples
+    assert ("x", MEMBER, "D1") not in res.locs[1].cut_triples                                   # đã xét ở lần 1
+    assert ("e", MEMBER, "D2") not in res.locs[1].cut_triples                                   # cạnh vừa thêm
     assert res.judged_rounds == sorted(res.judged_rounds)
     assert [ctx.call for ctx in judge.ctxs] == list(range(1, len(judge.ctxs) + 1))
     assert judge.ctxs[1].explicit_ops == [o for o, k in zip(res.judged_ops, res.judged_rounds) if k == 1]
@@ -166,8 +164,8 @@ def test_stops_when_a_call_concludes_nothing(before, after):
     res = run_example(ex, GoldExplicitExtractor(), judge, [PLAYS, TEAM, FRIEND], max_calls=5)
     assert res.pred_after == after and res.max_calls == 5
     assert [r["k"] for r in res.rounds] == [1, 2] and res.rounds[1]["n_ops"] == 0
-    assert ("Lautaro", PLAYS, "Inter") in res.locs[1].cut_triples          # ứng viên lần 2, được giữ nguyên
-    assert ("Messi", PLAYS, "Inter") not in res.locs[1].cut_triples        # cạnh trực tiếp vừa thêm: không xét
+    assert frozenset({"Lautaro", "Pedri"}) in res.locs[1].add_pairs        # ứng viên lần 2, không được thêm
+    assert not res.locs[1].cut_triples                                     # không tam giác nào quanh cạnh teammate vừa cắt
 
 
 class _OneShot:

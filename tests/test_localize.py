@@ -33,6 +33,16 @@ def test_cut_side_ignores_one_leg_entities(graph):
     assert ("Xavi", COACH, "Barca") not in loc.cut_triples       # chỉ nối Barca
 
 
+def test_cut_side_needs_a_triangle_with_the_cut_edge(graph):
+    # Beckham nối với hai thực thể tham gia (Messi, Inter) nhưng không kề Barca: không khép tam giác với cạnh
+    # Messi–Barca vừa bị vô hiệu hóa → không phải thực thể trung gian
+    graph.add(("Beckham", FRIEND, "Messi"), valid_from=0)
+    graph.add(("Beckham", SPONSOR, "Inter"), valid_from=0)
+    loc = _run(graph)
+    assert all(c.hub != "Beckham" for c in loc.cut)
+    assert {c.hub for c in loc.cut} == {"Pedri"}
+
+
 def test_add_side_lists_new_context_members(graph):
     loc = _run(graph)
     assert loc.add_pairs == {

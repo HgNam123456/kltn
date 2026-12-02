@@ -312,6 +312,22 @@ elif JOB == "norule":
         timed(f"norule_k{k}_seeded", f"{common} --judge-gate-sides add --max-calls {k} --seed-call1 {OUT}/seed_call1.jsonl "
                                      f"--out {OUT}/norule_k{k}_seeded.jsonl",
               {**env1, "KGU_LLM_LOG": f"{OUT}/logs/norule_k{k}_seeded.llm.jsonl"}, max_h=float(os.environ.get("NORULE_H2", "9")))
+elif JOB == "tri":
+    # ChainUpdate với khoanh vùng vế cắt theo tam giác (thực thể trung gian kề cả hai đầu của cạnh vừa bị vô hiệu hóa),
+    # mọi nhóm của vế cắt tới LLM, prompt vế cắt không kèm tỉ lệ đếm trên KG (Chương 3, bước 5). Không dùng kết quả cũ:
+    # một lượt K = TRI_K chạy từ đầu trên các tin [TRI_OFFSET, TRI_LIMIT). Kết quả của K = 1 và K = 2 lấy từ chính lượt
+    # này bằng score_chainupdate.py --max-round, vì lần gọi k không phụ thuộc các lần gọi sau nó.
+    data = f"{KLTN}/data/chainupdate/chainupdate.jsonl"
+    k = os.environ.get("TRI_K", "3")
+    lim, off = os.environ.get("TRI_LIMIT", ""), os.environ.get("TRI_OFFSET", "")
+    rng = (f" --limit {lim}" if lim else "") + (f" --offset {off}" if off else "")
+    common = (f"cd {KLTN} && python -u scripts/run_eval.py --jsonl {data} --extractor gold_explicit "
+              f"--max-calls {k} --workers {WORKERS}{rng}")
+    env1 = {**ENV, "KGU_SYMMETRIC_ADD": "0"}
+    timed(f"tri_oracle_k{k}", f"{common} --judge oracle --out {OUT}/tri_oracle_k{k}.jsonl", env1, max_h=0.5)
+    timed(f"tri_llm_k{k}", f"{common} --judge llm --judge-batch 1 --judge-gate 0.5 --judge-gate-sides add "
+                           f"--out {OUT}/tri_llm_k{k}.jsonl",
+          {**env1, "KGU_LLM_LOG": f"{OUT}/logs/tri_llm_k{k}.llm.jsonl"}, max_h=float(os.environ.get("TRI_H", "10.5")))
 elif JOB == "elken":
     elken = f"{WORK}/elken"
     sh(f"git clone -q --depth 1 {ELKEN_REPO} {elken}")

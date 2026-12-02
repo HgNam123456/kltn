@@ -102,8 +102,7 @@ def test_two_phase_prompts_list_patterns_not_edges(graph):
     assert f'"Messi {TEAM} Pedri" — đại diện cho nhóm 1 X: Pedri' in cut_user
     assert "  - X = Pedri: không tham gia, không rời đi" in cut_user
     assert f"  - Messi vừa tách khỏi Barca (qua {PLAYS})" in cut_user
-    assert f"  - trong KG: 100% cặp {TEAM} cùng chung hàng xóm qua {PLAYS}" in cut_user
-    assert f"  - trong KG: 0% cặp {PLAYS} cùng chung hàng xóm qua {PLAYS}" in cut_user
+    assert "trong KG:" not in cut_user and "trong KG:" not in sys_cut    # vế cắt không kèm tỉ lệ đếm trên KG
     import re
     assert len(re.findall(r"\[C\d+\]", cut_user)) == len(group_cut(ctx.loc))   # một dòng một mẫu
     assert "PHA CẮT" in sys_cut and "PHA SINH" not in sys_cut

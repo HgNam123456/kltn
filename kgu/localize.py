@@ -9,8 +9,8 @@ from kgu.types import Op, OpKind, Triple
 @dataclass(frozen=True)
 class CutCandidate:
     triple: Triple
-    hub: str                     # entity nối với >= 2 participant
-    anchors: frozenset[str]      # các participant mà hub nối tới
+    hub: str                     # entity kề cả hai đầu của một cạnh vừa bị vô hiệu hóa
+    anchors: frozenset[str]      # các đầu cạnh bị vô hiệu hóa mà hub khép tam giác
 
 
 @dataclass(frozen=True)
@@ -48,17 +48,17 @@ def localize(graph: BiTemporalGraph, explicit_ops: list[Op], at: int, symmetric_
     loc = Localization()
 
     # ---- vế cắt --------------------------------------------------------
+    # Thực thể trung gian phải tạo TAM GIÁC với một cạnh vừa bị vô hiệu hóa (a, b): kề cả a lẫn b. Ứng viên là hai cạnh
+    # còn lại của tam giác (x–a, x–b). Thực thể chỉ tình cờ nối với hai thực thể tham gia bất kỳ không được lấy.
     seen_cut: set[Triple] = set()
-    for op in explicit_ops:
-        if op.kind is not OpKind.INVALIDATE:
-            continue
-        a, b = op.h, op.t
-        # `a` và `b` đã không còn kề nhau tại `at`; hub phải kề a hoặc b
-        hubs = (graph.neighbors(a, at) | graph.neighbors(b, at)) - participants
-        for hub in sorted(hubs):
-            anchors = graph.neighbors(hub, at) & participants
-            if len(anchors) < 2:
-                continue
+    cuts = [(op.h, op.t) for op in explicit_ops if op.kind is OpKind.INVALIDATE]
+    tri: dict[str, set[str]] = {}                              # hub → các đầu cạnh bị vô hiệu hóa mà nó khép tam giác
+    for a, b in cuts:
+        for hub in (graph.neighbors(a, at) & graph.neighbors(b, at)) - participants:
+            tri.setdefault(hub, set()).update((a, b))
+    for a, b in cuts:
+        for hub in sorted((graph.neighbors(a, at) & graph.neighbors(b, at)) - participants):
+            anchors = tri[hub]
             for p in sorted(anchors):
                 for tr in sorted(_edges_between(graph, hub, p, at)):
                     if tr not in seen_cut:
