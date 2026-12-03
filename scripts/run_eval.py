@@ -17,7 +17,7 @@ from kgu.judge.oracle import OracleJudge
 from kgu.pipeline import run_example
 
 
-def build_extractor(name: str, relations: list[str]):
+def build_extractor(name: str, relations: list[str], two_way: bool = False):
     if name == "gold_all":
         return GoldAllExtractor()
     if name == "gold_explicit":
@@ -25,7 +25,7 @@ def build_extractor(name: str, relations: list[str]):
     if name == "llm":
         from kgu.extract.llm import LLMExtractor
         from kgu.llm import client_from_env
-        return LLMExtractor(client_from_env(), relations)
+        return LLMExtractor(client_from_env(), relations, two_way=two_way)
     raise SystemExit(f"unknown extractor {name}")
 
 
@@ -185,6 +185,8 @@ def main() -> None:
                     help="(NBA) nguồn thực thể được nhắc của mỗi tin: gold = nhãn text_mentioned_entities (mặc định); "
                          "train = tên tìm được trong tin, đối chiếu với thực thể của tập train cộng KG-trước của tin, tập quan "
                          "hệ cũng lấy từ tập train; vocab = như train nhưng đối chiếu với entity2id.txt và relation2id.txt")
+    ap.add_argument("--extract-two-way", action="store_true",
+                    help="--extractor llm: quan hệ mà KG lưu theo cả hai chiều thì thay đổi trực tiếp được ghi thêm chiều ngược")
     ap.add_argument("--naive-max-triples", type=int, default=80,
                     help="--judge naive: số triple 1 bước tối đa đưa vào prompt (vượt → lấy mẫu đều theo thực thể tham gia)")
     args = ap.parse_args()
@@ -220,7 +222,7 @@ def main() -> None:
 
     def components():
         if not hasattr(local, "extractor"):
-            local.extractor = build_extractor(args.extractor, relations)
+            local.extractor = build_extractor(args.extractor, relations, two_way=args.extract_two_way)
             local.judge = build_llm_judge(args.judge, batch=args.judge_batch or None, gate=args.judge_gate,
                                           naive_max_triples=args.naive_max_triples, gate_sides=args.judge_gate_sides)
             if local.judge is not None:

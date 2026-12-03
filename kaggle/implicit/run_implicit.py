@@ -246,7 +246,10 @@ elif JOB == "nba":
                               ("pipe", pipe, 3.0 * scale),                         # thay đổi trực tiếp lấy từ nhãn
                               # thay đổi trực tiếp do LLM trích từ tin; thực thể tìm trong tin theo tập thực thể cho trước
                               ("e2e_train", f"--extractor llm --entities train {pipe}", 3.0 * scale),
-                              ("e2e_vocab", f"--extractor llm --entities vocab {pipe}", 3.0 * scale)):
+                              ("e2e_vocab", f"--extractor llm --entities vocab {pipe}", 3.0 * scale),
+                              # như trên, thêm: quan hệ KG lưu hai chiều thì thay đổi trực tiếp được ghi cả chiều ngược
+                              ("e2e2_train", f"--extractor llm --extract-two-way --entities train {pipe}", 3.0 * scale),
+                              ("e2e2_vocab", f"--extractor llm --extract-two-way --entities vocab {pipe}", 3.0 * scale)):
         if cfg not in cfgs:
             continue
         name = f"nba_test_{cfg}" if cfg.startswith("e2e") else f"nba_test_goldexp_{cfg}"

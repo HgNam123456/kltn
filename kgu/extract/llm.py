@@ -48,8 +48,13 @@ Kết quả đúng:
 class LLMExtractor:
     """LLM #1: text + ngữ cảnh entity → ops tường minh."""
 
-    def __init__(self, client: LLMClient, relations: list[str], max_edges_per_entity: int = 40) -> None:
+    def __init__(self, client: LLMClient, relations: list[str], max_edges_per_entity: int = 40,
+                 max_edges_per_call: int = 120, two_way: bool = False) -> None:
+        """max_edges_per_call: tin nhắc nhiều entity thì danh sách cạnh được chia thành nhiều lệnh gọi, mỗi lệnh gọi
+        tối đa chừng này dòng cạnh (một dòng cạnh của NBA khoảng 30 token, khe ngữ cảnh 8192 token).
+        two_way: quan hệ mà KG lưu theo cả hai chiều thì op được ghi thêm chiều ngược."""
         self.client, self.relations, self.max_edges = client, relations, max_edges_per_entity
+        self.max_call_edges, self.two_way = max_edges_per_call, two_way
         self.schema = make_ops_schema(relations)
         self.n_dropped = 0
 
@@ -57,12 +62,27 @@ class LLMExtractor:
     def n_calls(self) -> int:
         return self.client.n_calls
 
-    def _prompt(self, ex: Example, graph: BiTemporalGraph, at: int) -> str:
-        lines = [FEW_SHOT, "BẢN TIN:", ex.text, "", "QUAN HỆ CHO PHÉP: " + ", ".join(self.relations),
-                 "ENTITY (chỉ được dùng các tên này): " + ", ".join(ex.mentioned), "",
-                 "CẠNH HIỆN CÓ CỦA TỪNG ENTITY:"]
+    def _parts(self, ex: Example, graph: BiTemporalGraph, at: int) -> list[list[tuple[str, list]]]:
+        """Chia các entity được nhắc thành từng phần sao cho số dòng cạnh của mỗi phần không vượt max_edges_per_call."""
+        parts: list[list[tuple[str, list]]] = [[]]
+        n = 0
         for e in ex.mentioned:
             edges = sorted(graph.edges_of(e, at))[: self.max_edges]
+            if parts[-1] and n + len(edges) > self.max_call_edges:
+                parts.append([])
+                n = 0
+            parts[-1].append((e, edges))
+            n += len(edges)
+        return parts
+
+    def _prompt(self, ex: Example, part: list[tuple[str, list]], i: int, n_parts: int) -> str:
+        lines = [FEW_SHOT, "BẢN TIN:", ex.text, "", "QUAN HỆ CHO PHÉP: " + ", ".join(self.relations),
+                 "ENTITY (chỉ được dùng các tên này): " + ", ".join(ex.mentioned), ""]
+        if n_parts > 1:
+            lines += [f"Bản tin nhắc nhiều entity nên các cạnh hiện có được chia thành {n_parts} phần. Đây là phần {i + 1}: "
+                      "chỉ liệt kê những thay đổi có dính tới ít nhất một entity: " + ", ".join(e for e, _ in part), ""]
+        lines.append("CẠNH HIỆN CÓ CỦA TỪNG ENTITY:")
+        for e, edges in part:
             lines.append(f"- {e}:")
             lines.extend(f"    ({h}, {r}, {t})" for h, r, t in edges)
             if not edges:
@@ -70,21 +90,38 @@ class LLMExtractor:
         lines += ["", "Liệt kê các op ADD / INVALIDATE được văn bản khẳng định trực tiếp."]
         return "\n".join(lines)
 
+    def _two_way_relations(self, ex: Example, graph: BiTemporalGraph, at: int) -> set[str]:
+        """Quan hệ mà mọi cạnh đang có của các entity được nhắc đều có cạnh ngược lại trong KG."""
+        seen: dict[str, bool] = {}
+        for e in ex.mentioned:
+            for h, r, t in graph.edges_of(e, at):
+                seen[r] = seen.get(r, True) and graph.is_active((t, r, h), at)
+        return {r for r, ok in seen.items() if ok}
+
     def extract(self, ex: Example, graph: BiTemporalGraph, at: int) -> list[Op]:
-        out = self.client.complete_json(SYSTEM, self._prompt(ex, graph, at), self.schema)
+        parts = self._parts(ex, graph, at)
         known = graph.entities(at) | set(ex.mentioned)
         ops: list[Op] = []
-        for o in out.ops:
-            triple = (o.h, o.r, o.t)
-            active = graph.is_active(triple, at)
-            valid = (
-                o.r in self.relations and o.h in known and o.t in known      # r vẫn kiểm tra: đường json_object không ép enum
-                and ((o.kind == "INVALIDATE" and active) or (o.kind == "ADD" and not active))
-            )
-            if not valid:
-                self.n_dropped += 1
-                continue
-            op = Op(OpKind(o.kind), o.h, o.r, o.t, source="llm", quote=o.quote)
-            if op not in ops:
-                ops.append(op)
+        for i, part in enumerate(parts):
+            out = self.client.complete_json(SYSTEM, self._prompt(ex, part, i, len(parts)), self.schema)
+            for o in out.ops:
+                triple = (o.h, o.r, o.t)
+                active = graph.is_active(triple, at)
+                valid = (
+                    o.r in self.relations and o.h in known and o.t in known  # r vẫn kiểm tra: đường json_object không ép enum
+                    and ((o.kind == "INVALIDATE" and active) or (o.kind == "ADD" and not active))
+                )
+                op = Op(OpKind(o.kind), o.h, o.r, o.t, source="llm", quote=o.quote) if valid else None
+                if op is None:
+                    self.n_dropped += 1
+                elif op not in ops:
+                    ops.append(op)
+        if self.two_way:
+            both = self._two_way_relations(ex, graph, at)
+            for op in list(ops):
+                active = graph.is_active((op.t, op.r, op.h), at)
+                if op.r in both and op.h != op.t and active == (op.kind is OpKind.INVALIDATE):
+                    rev = Op(op.kind, op.t, op.r, op.h, source="llm", quote=op.quote)
+                    if rev not in ops:
+                        ops.append(rev)
         return ops
