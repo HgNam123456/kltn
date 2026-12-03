@@ -185,6 +185,8 @@ def main() -> None:
                     help="(NBA) nguồn thực thể được nhắc của mỗi tin: gold = nhãn text_mentioned_entities (mặc định); "
                          "train = tên tìm được trong tin, đối chiếu với thực thể của tập train cộng KG-trước của tin, tập quan "
                          "hệ cũng lấy từ tập train; vocab = như train nhưng đối chiếu với entity2id.txt và relation2id.txt")
+    ap.add_argument("--only-idx", default="",
+                    help="chỉ chạy các mẫu có idx trong danh sách (cách nhau bằng dấu phẩy), ví dụ để chạy lại các mẫu lỗi")
     ap.add_argument("--extract-two-way", action="store_true",
                     help="--extractor llm: quan hệ mà KG lưu theo cả hai chiều thì thay đổi trực tiếp được ghi thêm chiều ngược")
     ap.add_argument("--naive-max-triples", type=int, default=80,
@@ -264,6 +266,9 @@ def main() -> None:
     args.out.parent.mkdir(parents=True, exist_ok=True)
     with args.out.open("w", encoding="utf8") as f, ThreadPoolExecutor(max_workers=max(1, args.workers)) as pool:
         todo = range(max(0, args.offset), len(examples))        # --offset: bỏ N mẫu đầu, vẫn giữ đồ thị nền dùng chung
+        if args.only_idx:                                       # chỉ chạy lại các mẫu có idx nêu trong danh sách
+            only = {int(x) for x in args.only_idx.split(",")}
+            todo = [i for i in todo if examples[i].idx in only]
         for rec in tqdm(pool.map(work, todo), total=len(todo), desc=f"{args.extractor}+{args.judge}"):
             f.write(json.dumps(rec, ensure_ascii=False) + "\n")
             f.flush()

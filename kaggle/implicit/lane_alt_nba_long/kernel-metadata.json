@@ -1,6 +1,6 @@
 {
-  "id": "ngocnam2005/kgu-nba-e2e-a",
-  "title": "kgu-nba-e2e-a",
+  "id": "hunghoang111445121/kgu-nba-long",
+  "title": "kgu-nba-long",
   "code_file": "kernel.py",
   "language": "python",
   "kernel_type": "script",
@@ -8,8 +8,8 @@
   "enable_gpu": true,
   "enable_internet": true,
   "dataset_sources": [
-    "ngocnam2005/llama-server-cuda",
-    "ngocnam2005/kgu-nba"
+    "hunghoang111445121/llama-server-cuda",
+    "hunghoang111445121/kgu-nba"
   ],
   "competition_sources": [],
   "kernel_sources": []

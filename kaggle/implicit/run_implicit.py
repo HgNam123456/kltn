@@ -254,6 +254,8 @@ elif JOB == "nba":
             continue
         name = f"nba_test_{cfg}" if cfg.startswith("e2e") else f"nba_test_goldexp_{cfg}"
         extractor = "" if "--extractor" in judge else "--extractor gold_explicit "
+        if os.environ.get("IMPLICIT_NBA_ONLY"):                  # chỉ chạy lại các tin có idx nêu ra (ví dụ các tin lỗi)
+            extractor += f"--only-idx {os.environ['IMPLICIT_NBA_ONLY']} "
         timed(name, f"cd {KLTN} && python -u scripts/run_eval.py --data-dir {nba} --split test {extractor}"
                     f"{judge} --workers {WORKERS} --out {OUT}/{name}.jsonl",
               {**ENV, "KGU_LLM_LOG": f"{OUT}/logs/{name}.llm.jsonl"}, max_h=max_h)
