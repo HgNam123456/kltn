@@ -90,3 +90,11 @@ def test_two_way_adds_the_reverse_edge_only_for_relations_stored_both_ways():
     assert len(plain) == 3
     ops = LLMExtractor(FakeLLMClient([answer]), relations=[PLAYS, TEAM], two_way=True).extract(ex, graph, 0)
     assert set(ops) == set(plain) | {Op(OpKind.INVALIDATE, "Messi", TEAM, "Pedri"), Op(OpKind.ADD, "Lautaro", TEAM, "Messi")}
+
+
+def test_prompt_asks_for_both_changes_when_an_entity_moves(before, after):
+    client = FakeLLMClient([{"ops": []}])
+    LLMExtractor(client, relations=[PLAYS, TEAM]).extract(_ex(before, after), BiTemporalGraph.from_triples(before), 0)
+    system, user = client.calls[0]
+    assert "nơi cũ" in system and "nơi mới" in system
+    assert "VÍ DỤ 2" in user and "đổi lại Barca nhận Lautaro" in user

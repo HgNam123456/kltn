@@ -30,17 +30,30 @@ Quy tắc:
 - h và t PHẢI là tên entity y hệt trong danh sách entity. r PHẢI là một trong QUAN HỆ CHO PHÉP.
 - Giữ cùng chiều (h, r, t) như các cạnh hiện có cùng loại quan hệ (vd nếu cạnh có dạng (Đội, <player>, Cầu_thủ)
   thì cạnh mới cũng là (Đội, <player>, Cầu_thủ)).
+- Khi văn bản nói một entity chuyển từ nơi cũ sang nơi mới (rời đi, được nhận về, được trao đổi, bị thay thế), ghi ĐỦ CẢ HAI
+  thay đổi: INVALIDATE cạnh đang có giữa entity đó với nơi cũ (xem trong danh sách cạnh hiện có của entity đó) và ADD cạnh
+  với nơi mới. Trong một vụ trao đổi, entity đi theo chiều ngược lại cũng được ghi đủ hai thay đổi như vậy.
 - Không bịa entity mới. Không suy diễn hệ quả gián tiếp (đồng đội, HLV...). Việc đó do bước sau làm.
 - Với mỗi op, chép nguyên văn đoạn text làm căn cứ vào "quote".
 - Nếu không có thay đổi nào được khẳng định, trả về ops rỗng."""
 
-FEW_SHOT = """VÍ DỤ (miền khác, chỉ minh họa định dạng):
+FEW_SHOT = """VÍ DỤ 1 (miền khác, chỉ minh họa định dạng):
 Bản tin: Messi rời Barca để gia nhập Inter.
 Entity: Messi, Barca, Inter. Cạnh hiện có của Messi: (Messi, plays_for, Barca)
 Kết quả đúng:
 {"ops": [
   {"kind": "INVALIDATE", "h": "Messi", "r": "plays_for", "t": "Barca", "quote": "Messi rời Barca"},
   {"kind": "ADD", "h": "Messi", "r": "plays_for", "t": "Inter", "quote": "gia nhập Inter"}
+]}
+VÍ DỤ 2 (một vụ trao đổi):
+Bản tin: Inter nhận Pedri từ Barca, đổi lại Barca nhận Lautaro.
+Entity: Inter, Pedri, Barca, Lautaro. Cạnh hiện có: (Pedri, plays_for, Barca), (Lautaro, plays_for, Inter)
+Kết quả đúng:
+{"ops": [
+  {"kind": "INVALIDATE", "h": "Pedri", "r": "plays_for", "t": "Barca", "quote": "nhận Pedri từ Barca"},
+  {"kind": "ADD", "h": "Pedri", "r": "plays_for", "t": "Inter", "quote": "Inter nhận Pedri"},
+  {"kind": "INVALIDATE", "h": "Lautaro", "r": "plays_for", "t": "Inter", "quote": "đổi lại Barca nhận Lautaro"},
+  {"kind": "ADD", "h": "Lautaro", "r": "plays_for", "t": "Barca", "quote": "Barca nhận Lautaro"}
 ]}
 """
 
