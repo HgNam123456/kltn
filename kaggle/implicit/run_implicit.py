@@ -28,6 +28,7 @@ import urllib.request
 
 JOB = os.environ.get("IMPLICIT_JOB", "cascade")
 WORKERS = os.environ.get("IMPLICIT_WORKERS", "4")
+CTX = int(os.environ.get("IMPLICIT_CTX", "8192"))          # số token ngữ cảnh của mỗi khe; tăng khi prompt dài (1-hop không giới hạn)
 N_ICEWS, N_YAGO = os.environ.get("IMPLICIT_N_ICEWS", "300"), os.environ.get("IMPLICIT_N_YAGO", "400")
 KGU_REPO, KGU_BRANCH = "https://github.com/HgNam123456/kltn.git", "feat/core-pipeline"
 ELKEN_REPO = "https://github.com/THU-KEG/Event-Level-Knowledge-Editing.git"
@@ -135,9 +136,9 @@ draft = hf_hub_download(GGUF_REPO, MTP_FILE, local_dir=f"{WORK}/models")
 COMMON = (f"CUDA_VISIBLE_DEVICES=0 {bin_dir}/llama-server -m {model} --alias local --host 127.0.0.1 --port 8080 -ngl 99 "
           f"--jinja --temp 0")
 ATTEMPTS = [
-    COMMON + f" --parallel {WORKERS} --cont-batching --kv-unified-per-slot 8192 --reasoning off --flash-attn on"
+    COMMON + f" --parallel {WORKERS} --cont-batching --kv-unified-per-slot {CTX} --reasoning off --flash-attn on"
              f" --spec-type draft-mtp --spec-draft-n-max 2 --model-draft {draft}",
-    COMMON + f" --parallel {WORKERS} --cont-batching -c {8192 * int(WORKERS)} --flash-attn on",
+    COMMON + f" --parallel {WORKERS} --cont-batching -c {CTX * int(WORKERS)} --flash-attn on",
 ]
 
 
@@ -295,7 +296,8 @@ elif JOB == "synth":
                         f"{' --seed-call1 ' + KLTN + '/' + seed if seed and cfg.startswith('llm') else ''}"
                         f" --out {OUT}/{name}.jsonl",
                   {**ENV, "KGU_SYMMETRIC_ADD": sym, "KGU_LLM_LOG": f"{OUT}/logs/{name}.llm.jsonl",
-                   **({"KGU_LLM_MAX_TOKENS": "2048"} if cfg == "naive" else {})}, max_h=max_h)
+                   **({"KGU_LLM_MAX_TOKENS": os.environ.get("IMPLICIT_NAIVE_MAX_TOKENS", "2048")}
+                      if cfg == "naive" else {})}, max_h=max_h)
     # bảng theo độ sâu và theo họ sự kiện cho mọi lượt đã chạy (lỗi ở bước này không làm hỏng kết quả đã ghi)
     subprocess.run(f"cd {KLTN} && python scripts/score_chainupdate.py --data {data} {OUT}/synth_*.jsonl --by family "
                    f"--json {OUT}/score_by_depth.json > {OUT}/score_by_depth.txt 2>&1", shell=True, env=ENV)
