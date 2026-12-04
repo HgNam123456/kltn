@@ -157,10 +157,11 @@ def main() -> None:
     ap.add_argument("--judge-batch", type=int, default=1, help="mẫu / lệnh gọi LLM judge; 0 = cả pha một lệnh gọi")
     ap.add_argument("--judge-gate", type=float, default=None,
                     help="phương án C: ngưỡng đồng xuất hiện để cổng cấu trúc lọc mẫu trước LLM (vd 0.5); bỏ = LLM thuần")
-    ap.add_argument("--judge-gate-sides", choices=["both", "cut", "add", "cut_rejected"], default="both",
+    ap.add_argument("--judge-gate-sides", choices=["both", "cut", "add", "cut_rejected", "add_rejected"], default="both",
                     help="vế có bước lọc theo cấu trúc: both (mặc định); add = chỉ lọc vế sinh, mọi nhóm của vế cắt tới LLM; "
                          "cut = chỉ lọc vế cắt; cut_rejected = CHỈ gửi LLM các nhóm của vế cắt mà bước lọc giữ nguyên "
-                         "(không xét gì khác), để ghép với một lượt có lọc đã chạy")
+                         "(không xét gì khác), để ghép với một lượt có lọc đã chạy; add_rejected = CHỈ gửi LLM các nhóm của "
+                         "vế sinh mà bước lọc bỏ vì không có lựa chọn hợp lệ, prompt không kèm bằng chứng đếm")
     ap.add_argument("--seed-call1", type=Path, default=None,
                     help="tệp record chứa kết quả lần gọi 1 đã có (idx, judged_ops); lần gọi 1 không hỏi bước xét duyệt mà "
                          "ghi các thao tác này, rồi chạy tiếp các lần gọi 2..K. Mẫu không có trong tệp bị ghi là lỗi")

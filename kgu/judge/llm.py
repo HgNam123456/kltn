@@ -195,6 +195,48 @@ VÍ DỤ (miền khác): tin "Messi rời Barca sang Inter", đã áp INVALIDATE
                          {"idx": 3, "r": "sponsored_by", "direction": "subject_first"}]}
   Nếu tin là "Messi đang cân nhắc sang Inter" (chưa xong) → add rỗng."""
 
+# Vế sinh, các mẫu KHÔNG có lựa chọn hợp lệ (bước lọc theo ngưỡng 0.5 bỏ chúng mà không hỏi LLM). Dùng cho thí nghiệm
+# bỏ bước lọc: LLM tự quyết theo nghĩa của quan hệ, prompt không có dòng "tương tự" và "lựa chọn hợp lệ".
+SYSTEM_ADD_NOEV = _COMMON + """
+
+PHA SINH. Mỗi mẫu [Ai] "subject ~ X": subject vừa có cạnh mới tới một entity (nơi mới); X là các entity đang nối với nơi
+mới qua fact ghi ở dòng "fact KG". Hỏi: subject có cần nối với X không, bằng quan hệ nào, chiều nào?
+Trả về add = danh sách {idx, r, direction}; direction: subject_first = (subject, r, X); neighbor_first = (X, r, subject).
+Triple (h, r, t) đọc là "h r t": (paypal, owned by, eBay) nghĩa là PayPal thuộc sở hữu của eBay.
+
+- Dòng "fact KG" là fact ĐÃ CÓ SẴN trong KG, đã được kiểm chứng. Nó KHÔNG phải điều cần tìm trong bản tin. Thay đổi gián
+  tiếp theo định nghĩa là điều bản tin KHÔNG nói ra: bản tin chỉ kể thương vụ/chuyển nhượng, không bao giờ liệt kê X.
+  KHÔNG được bỏ qua mẫu với lý do "bản tin không nhắc tới X / không nhắc tới r".
+- Mẫu không kèm bằng chứng đếm trên KG. Tự quyết theo NGHĨA của quan hệ: thêm cạnh r giữa subject và X khi việc subject
+  vừa nối với nơi mới kéo theo r (vd. hai người cùng chơi cho một CLB là đồng đội). Chỉ dùng r trong QUAN HỆ CHO PHÉP,
+  đúng chiều; quan hệ đúng theo cả hai chiều thì trả cả hai direction. Mẫu không kéo theo quan hệ nào → bỏ qua.
+- CHIỀU THỪA HƯỞNG. Mỗi mẫu ghi dòng "vai": subject là CHỦ NGỮ/TÂN NGỮ của ADD (A, r0, B) và số cạnh r0 của hai bên
+  trong KG TRƯỚC thay đổi. Bên GIA NHẬP là bên MỚI: ít cạnh r0 hơn hẳn (cầu thủ có 1 CLB, công ty bị mua chưa mua ai),
+  vừa được nối vào một bên đã có nhiều cạnh r0 (CLB có 15 cầu thủ, bên mua đã mua 20 công ty); bên nhiều là bên TIẾP NHẬN. Khi chênh lệch rõ, dòng "vai" đã kết luận sẵn "subject là bên GIA NHẬP" hay
+  "bên TIẾP NHẬN": làm theo, chỉ đảo lại khi bản tin nói rõ ngược lại. Khi dòng "vai" ghi "chưa rõ", dùng nghĩa r0: hành
+  động A làm lên B (mua lại, thu nhận, tuyển) → TÂN NGỮ B gia nhập A (bên mua không phải bên gia nhập); trạng thái A
+  thuộc về B (chơi cho, làm việc tại) → CHỦ NGỮ A gia nhập B.
+  Chỉ bên GIA NHẬP thừa hưởng hàng xóm của bên kia. Mẫu mà subject là bên TIẾP NHẬN → BỎ.
+- Không thêm cạnh khi bản tin cho thấy rõ: (a) thay đổi tường minh chưa thành hiện thực (mới dự định / đang cân nhắc /
+  đã hủy), hoặc (b) nơi mới trong mẫu thực ra là nơi CŨ subject vừa rời (X không đi theo).
+- reasoning: 1–2 câu: thay đổi đã hoàn tất chưa, subject là bên gia nhập hay tiếp nhận (theo dòng vai), quan hệ nào
+  thêm / mẫu nào bỏ.
+
+VÍ DỤ (miền khác): tin "Messi rời Barca sang Inter", đã áp INVALIDATE (Messi, plays_for, Barca), ADD (Messi, plays_for, Inter).
+  [A0] Messi ~ X — nhóm 2 X: Lautaro, Barella
+    - vai: subject là CHỦ NGỮ của ADD (Messi, plays_for, Inter); số cạnh plays_for trong KG-trước: Messi 1, Inter 24 → subject là bên GIA NHẬP
+    - fact KG: (X, plays_for, Inter)
+  [A1] Messi ~ X — nhóm 1 X: Zhang
+    - vai: subject là CHỦ NGỮ của ADD (Messi, plays_for, Inter); số cạnh plays_for trong KG-trước: Messi 1, Inter 24 → subject là bên GIA NHẬP
+    - fact KG: (Inter, owned_by, X)
+  [A2] Inter ~ X — nhóm 2 X: Pedri, Gavi
+    - vai: subject là TÂN NGỮ của ADD (Messi, plays_for, Inter); số cạnh plays_for trong KG-trước: Inter 24, Messi 1 → subject là bên TIẾP NHẬN
+    - fact KG: (X, teammate, Messi)
+  Kết quả đúng: {"reasoning": "Chuyển nhượng đã xong; Messi (1 cạnh plays_for) là bên gia nhập, Inter (24) là bên tiếp nhận. A0: cùng chơi cho Inter nên là đồng đội hai chiều → lấy cả 2 dù bản tin không nhắc Lautaro/Barella. A1: chủ sở hữu CLB không kéo theo quan hệ nào với cầu thủ mới → bỏ. A2: subject Inter là bên tiếp nhận → bỏ.",
+                 "add": [{"idx": 0, "r": "teammate", "direction": "subject_first"},
+                         {"idx": 0, "r": "teammate", "direction": "neighbor_first"}]}
+  Nếu tin là "Messi đang cân nhắc sang Inter" (chưa xong) → add rỗng."""
+
 SYSTEM = SYSTEM_CUT + "\n\n" + SYSTEM_ADD.split("\n\n", 1)[1]   # bản gộp 1 pha (tương thích)
 
 
@@ -212,8 +254,9 @@ class LLMJudge:
 
     def __init__(self, client: LLMClient, n_examples: int = 2, batch_size: int | None = 1,
                  gate: float | None = None, gate_sides: str = "both") -> None:
-        if gate_sides not in ("both", "cut", "add", "cut_rejected"):
-            raise ValueError(f"gate_sides phải là both, cut, add hoặc cut_rejected, không phải {gate_sides!r}")
+        if gate_sides not in ("both", "cut", "add", "cut_rejected", "add_rejected"):
+            raise ValueError("gate_sides phải là both, cut, add, cut_rejected hoặc add_rejected, "
+                             f"không phải {gate_sides!r}")
         self.client = client
         self.n_examples = n_examples
         self.batch_size = batch_size
@@ -287,7 +330,7 @@ class LLMJudge:
         self._cooccur_cache[key] = hit / len(edges)
         return self._cooccur_cache[key]
 
-    def _add_block(self, i: int, p: AddPattern, ctx: JudgeContext) -> list[str]:
+    def _add_block(self, i: int, p: AddPattern, ctx: JudgeContext, evidence: bool = True) -> list[str]:
         via = f"(X, {p.via_r}, {p.other})" if p.via_direction == "neighbor_first" else f"({p.other}, {p.via_r}, X)"
         lines = [f"[A{i}] {p.subject} ~ X — nhóm {len(p.members)} X: {_examples(p.neighbors, self.n_examples)}"]
         role = self._role(p, ctx)
@@ -297,6 +340,8 @@ class LLMJudge:
             lines.append(f"  - vai: subject là {'CHỦ NGỮ' if op.h == p.subject else 'TÂN NGỮ'} của ADD ({op.h}, {op.r}, {op.t}); "
                          f"số cạnh {op.r} trong KG-trước: {p.subject} {d_s}, {p.other} {d_o} → {who}")
         lines.append(f"  - fact KG: {via}")
+        if not evidence:                                                # mẫu không có lựa chọn hợp lệ: không kèm bằng chứng đếm
+            return lines
         analogy = self._analogy(p, ctx)
         if analogy:
             lines.append("  - tương tự: " + ", ".join(analogy))
@@ -483,10 +528,12 @@ class LLMJudge:
         lines += ["", "Sau bản tin, fact nào KHÔNG còn đúng? Trả về invalidate = các số i của [Ci] đó."]
         return "\n".join(lines)
 
-    def _prompt_add(self, ctx: JudgeContext, add: list[AddPattern]) -> str:
-        lines = self._header(ctx) + ["MẪU THÊM (cặp chưa nối; lấy các lựa chọn hợp lệ trừ khi bản tin cho thấy thay đổi chưa xong):"]
+    def _prompt_add(self, ctx: JudgeContext, add: list[AddPattern], evidence: bool = True) -> str:
+        title = ("MẪU THÊM (cặp chưa nối; lấy các lựa chọn hợp lệ trừ khi bản tin cho thấy thay đổi chưa xong):" if evidence
+                 else "MẪU THÊM (cặp chưa nối; không kèm bằng chứng đếm, quyết theo nghĩa của quan hệ):")
+        lines = self._header(ctx) + [title]
         for i, p in enumerate(add):
-            lines += self._add_block(i, p, ctx)
+            lines += self._add_block(i, p, ctx, evidence)
         lines += ["", "Trả về add = các {idx, r, direction} cho [Ai] cần thêm."]
         return "\n".join(lines)
 
@@ -507,6 +554,9 @@ class LLMJudge:
             return cut, add
         if self.gate_sides == "cut_rejected":   # chỉ các mẫu cắt mà bước lọc giữ nguyên; kết quả ghép với lượt có lọc đã chạy
             return [p for p in cut if self._cut_dependency(p, ctx) < self.gate], []
+        if self.gate_sides == "add_rejected":   # chỉ các mẫu thêm mà bước lọc bỏ vì không có lựa chọn hợp lệ; ghép như trên
+            return [], [p for p in add if not any("%" in a for a in self._analogy(p, ctx))
+                        and (self._role(p, ctx) or (None, 0, 0, "unclear"))[3] != "host"]
         keep_cut = cut if self.gate_sides == "add" else [p for p in cut if self._cut_dependency(p, ctx) >= self.gate]
         # thêm: cần bằng chứng "tương tự" VÀ subject không phải bên TIẾP NHẬN rõ ràng (bên nhiều cạnh không thừa hưởng
         # hàng xóm của bên mới; tỉ lệ 100% ở đó chỉ phản chiếu phép thừa hưởng chiều ngược — LLM 4B vẫn lấy ~1/5 số mẫu này)
@@ -548,8 +598,10 @@ class LLMJudge:
             for i in out.invalidate:
                 if 0 <= i < len(batch):
                     ops += [Op(OpKind.INVALIDATE, *c.triple, source="llm_judge") for c in batch[i].members]
+        evidence = self.gate is None or self.gate_sides != "add_rejected"   # add_rejected: mẫu không có lựa chọn hợp lệ
         for batch in self._batches(add):                                 # pha 2: SINH
-            out = self.client.complete_json(SYSTEM_ADD, self._prompt_add(ctx, batch), self._add_schema(ctx.relations))
+            out = self.client.complete_json(SYSTEM_ADD if evidence else SYSTEM_ADD_NOEV,
+                                            self._prompt_add(ctx, batch, evidence), self._add_schema(ctx.relations))
             for v in out.add:
                 if not (0 <= v.idx < len(batch)) or v.r not in ctx.relations:   # r vẫn kiểm tra: đường json_object không ép enum
                     continue

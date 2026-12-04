@@ -271,6 +271,10 @@ elif JOB == "synth":
                                       # CHỈ các nhóm của vế cắt mà bước lọc giữ nguyên (K = 1): ghép với lượt llm_gate K = 1 đã có
                                       ("llm_cut_rejected", "--judge llm --judge-batch 1 --judge-gate 0.5 "
                                        "--judge-gate-sides cut_rejected", 3.0 * scale, [1]),
+                                      # CHỈ các nhóm của vế sinh mà bước lọc bỏ vì không có lựa chọn hợp lệ (K = 1), prompt
+                                      # không kèm bằng chứng đếm: ghép với lượt llm_gate_add K = 1 → kết quả khi bỏ bước lọc 0.5
+                                      ("llm_add_rejected", "--judge llm --judge-batch 1 --judge-gate 0.5 "
+                                       "--judge-gate-sides add_rejected", 3.0 * scale, [1]),
                                       ("llm_nogate", "--judge llm --judge-batch 1", 3.0 * scale, ks_nogate),
                                       ("naive", f"--judge naive --naive-max-triples {naive_max}", 1.5 * scale, [1])):
         if cfg not in cfgs:

@@ -231,6 +231,15 @@ def test_structural_gate_skips_independent_patterns_without_llm():
     client = FakeLLMClient([{"invalidate": [0]}])
     ops = LLMJudge(client, gate=0.5, gate_sides="cut_rejected").judge(ctx)
     assert client.n_calls == 1 and ops and all(o.kind == OpKind.INVALIDATE and o.r == PLAYS for o in ops)
+    # gate_sides="add_rejected": chỉ mẫu thêm mà bước lọc bỏ (Messi ~ HLV, không có lựa chọn hợp lệ) tới LLM, prompt không
+    # kèm bằng chứng đếm; không mẫu cắt nào, mẫu Messi ~ cầu thủ (có lựa chọn hợp lệ) không được hỏi lại
+    from kgu.judge.llm import SYSTEM_ADD_NOEV
+    client = FakeLLMClient([{"add": [{"idx": 0, "r": "head_coach", "direction": "neighbor_first"}]}])
+    ops = LLMJudge(client, gate=0.5, gate_sides="add_rejected").judge(ctx)
+    assert client.n_calls == 1 and ops == [Op(OpKind.ADD, "Inzaghi", "head_coach", "Messi")]
+    system, user = client.calls[0]
+    assert system == SYSTEM_ADD_NOEV and "Inzaghi" in user and "Lautaro" not in user.split("MẪU THÊM")[1]
+    assert "tương tự" not in user and "lựa chọn hợp lệ" not in user and "fact KG: (X, head_coach, Inter)" in user
 
 
 def test_global_rule_fallback_when_other_has_no_sibling():
