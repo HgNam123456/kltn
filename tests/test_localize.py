@@ -43,10 +43,11 @@ def test_add_side_lists_new_context_members(graph):
     assert lautaro == AddCandidate("Messi", "Lautaro", ("Lautaro", PLAYS, "Inter"))
 
 
-def test_add_side_skips_neighbours_already_linked(graph):
+def test_add_side_keeps_neighbours_linked_by_another_relation(graph):
+    # Messi đã là bạn của Lautaro: cặp vẫn là ứng viên, vì cạnh đồng đội giữa hai người chưa có
     graph.add(("Messi", FRIEND, "Lautaro"), valid_from=0)
     loc = _run(graph)
-    assert frozenset({"Messi", "Lautaro"}) not in loc.add_pairs
+    assert frozenset({"Messi", "Lautaro"}) in loc.add_pairs
 
 
 def test_no_ops_no_candidates(graph):

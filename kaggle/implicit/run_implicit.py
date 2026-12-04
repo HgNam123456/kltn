@@ -29,7 +29,7 @@ import urllib.request
 JOB = os.environ.get("IMPLICIT_JOB", "cascade")
 WORKERS = os.environ.get("IMPLICIT_WORKERS", "4")
 N_ICEWS, N_YAGO = os.environ.get("IMPLICIT_N_ICEWS", "300"), os.environ.get("IMPLICIT_N_YAGO", "400")
-KGU_REPO, KGU_BRANCH = "https://github.com/HgNam123456/kltn.git", "feat/core-pipeline"
+KGU_REPO, KGU_BRANCH = "https://github.com/HgNam123456/kltn.git", os.environ.get("KGU_BRANCH", "feat/core-pipeline")
 ELKEN_REPO = "https://github.com/THU-KEG/Event-Level-Knowledge-Editing.git"
 GGUF_REPO, GGUF_FILE = "unsloth/gemma-4-E4B-it-qat-GGUF", "gemma-4-E4B-it-qat-UD-Q4_K_XL.gguf"
 MTP_FILE = "mtp-gemma-4-E4B-it.gguf"
@@ -281,6 +281,7 @@ elif JOB == "synth":
             timed(name, f"cd {KLTN} && python -u scripts/run_eval.py --jsonl {data} --extractor gold_explicit {judge} "
                         f"--max-calls {k} --workers {WORKERS}{' --limit ' + n_limit if n_limit else ''}"
                         f"{' --offset ' + offset if offset else ''}"
+                        f"{' --only-idx ' + KLTN + '/' + os.environ['IMPLICIT_SYNTH_ONLY'] if os.environ.get('IMPLICIT_SYNTH_ONLY') else ''}"
                         f"{' --seed-call1 ' + KLTN + '/' + seed if seed and cfg.startswith('llm') else ''}"
                         f" --out {OUT}/{name}.jsonl",
                   {**ENV, "KGU_SYMMETRIC_ADD": sym, "KGU_LLM_LOG": f"{OUT}/logs/{name}.llm.jsonl",

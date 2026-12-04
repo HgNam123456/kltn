@@ -516,9 +516,33 @@ class LLMJudge:
         self.n_gated += (len(cut) - len(keep_cut)) + (len(add) - len(keep_add))
         return keep_cut, keep_add
 
+    def _drop_held(self, add: list[AddPattern], ctx: JudgeContext) -> list[AddPattern]:
+        """Bỏ ứng viên (a, X) mà a đã có sẵn MỌI lựa chọn hợp lệ của mẫu với X: không còn gì để thêm cho cặp đó.
+        Bước khoanh vùng lấy mọi hàng xóm của b, kể cả X đã nối với a bằng một quan hệ khác; X chỉ bị bỏ khi quan hệ
+        đang nối chính là các lựa chọn hợp lệ. Mẫu không có thành viên nào đã nối với a được giữ nguyên."""
+        out: list[AddPattern] = []
+        for p in add:
+            linked = ctx.graph.neighbors(p.subject, ctx.at)
+            if not any(c.neighbor in linked for c in p.members):
+                out.append(p)
+                continue
+            menu = self._menu(p, ctx)
+
+            def held(c: AddCandidate) -> bool:
+                if not menu or c.neighbor not in linked:
+                    return False
+                return all(ctx.graph.is_active(
+                    (c.subject, r, c.neighbor) if d == "subject_first" else (c.neighbor, r, c.subject), ctx.at)
+                    for r, d in menu)
+
+            keep = [c for c in p.members if not held(c)]
+            if keep:
+                out.append(AddPattern(p.subject, p.via_r, p.via_direction, p.other, keep))
+        return out
+
     def judge(self, ctx: JudgeContext) -> list[Op]:
         ops: list[Op] = []
-        cut, add = self._gated(group_cut(ctx.loc), group_add(ctx.loc), ctx)
+        cut, add = self._gated(group_cut(ctx.loc), self._drop_held(group_add(ctx.loc), ctx), ctx)
         for batch in self._batches(cut):                                 # pha 1: CẮT
             out = self.client.complete_json(SYSTEM_CUT, self._prompt_cut(ctx, batch), self._cut_schema)
             for i in out.invalidate:

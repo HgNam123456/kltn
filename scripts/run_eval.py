@@ -149,6 +149,8 @@ def main() -> None:
     ap.add_argument("--limit", type=int, default=None)
     ap.add_argument("--offset", type=int, default=0,
                     help="bỏ qua N mẫu đầu (sau --limit), để chia một bộ có các mẫu độc lập cho nhiều kernel chạy song song")
+    ap.add_argument("--only-idx", default="",
+                    help="chỉ chạy các mẫu có idx trong danh sách (cách nhau bằng dấu phẩy) hoặc trong tệp chứa danh sách đó")
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--workers", type=int, default=1,
                     help="số tin gửi song song (khớp --parallel của llama-server để dùng continuous batching)")
@@ -229,6 +231,11 @@ def main() -> None:
     args.out.parent.mkdir(parents=True, exist_ok=True)
     with args.out.open("w", encoding="utf8") as f, ThreadPoolExecutor(max_workers=max(1, args.workers)) as pool:
         todo = range(max(0, args.offset), len(examples))        # --offset: bỏ N mẫu đầu, vẫn giữ đồ thị nền dùng chung
+        if args.only_idx:                                       # chỉ chạy các mẫu có idx nêu trong danh sách hoặc trong tệp
+            src = Path(args.only_idx)
+            raw = src.read_text(encoding="utf8") if src.is_file() else args.only_idx
+            only = {int(x) for x in raw.replace("\n", ",").split(",") if x.strip()}
+            todo = [i for i in todo if examples[i].idx in only]
         for rec in tqdm(pool.map(work, todo), total=len(todo), desc=f"{args.extractor}+{args.judge}"):
             f.write(json.dumps(rec, ensure_ascii=False) + "\n")
             f.flush()

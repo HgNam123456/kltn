@@ -15,7 +15,7 @@ import subprocess
 import time
 
 STAGES = json.loads(os.environ["LANE_STAGES"])
-KGU_REPO, KGU_BRANCH = "https://github.com/HgNam123456/kltn.git", "feat/core-pipeline"
+KGU_REPO, KGU_BRANCH = "https://github.com/HgNam123456/kltn.git", os.environ.get("KGU_BRANCH", "feat/core-pipeline")
 RUNNERS = {"extra": "kaggle/extra_bench/run_extra_bench.py", "quality": "kaggle/quality/run_quality.py",
            "implicit": "kaggle/implicit/run_implicit.py"}
 WORK = "/kaggle/working"

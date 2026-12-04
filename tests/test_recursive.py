@@ -183,7 +183,7 @@ class _OneShot:
 
 def test_stops_without_calling_judge_when_no_new_candidates(before, after):
     ex = Example(0, "trade", "", "", ["Messi", "Barca", "Inter"], before, after)
-    judge = _OneShot(Op(OpKind.ADD, "Messi", "coached_by", "Inzaghi"))     # hàng xóm của Inzaghi đều đã nối với Messi
+    judge = _OneShot(Op(OpKind.ADD, "Messi", "sponsored_by", "Adidas"))    # Adidas không có hàng xóm nào ngoài Messi
     res = run_example(ex, GoldExplicitExtractor(), judge, [PLAYS, TEAM], max_calls=4)
     assert judge.n == 1 and [r["k"] for r in res.rounds] == [1] and len(res.judged_ops) == 1
 

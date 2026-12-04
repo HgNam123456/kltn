@@ -350,3 +350,36 @@ def test_evidence_at_later_call_reads_the_changes_under_consideration():
     j.judge(ctx)
     user = j.client.calls[0][1]
     assert "  - e vừa tách khỏi C1 (qua works_for)" in user and "INVALIDATE (e, member_of, D1)" in user
+
+
+def _inter_graph(extra=()):
+    from kgu.graph import BiTemporalGraph
+    before = {("Messi", PLAYS, "Barca"), ("Lautaro", PLAYS, "Inter"), ("Barella", PLAYS, "Inter"),
+              ("Dimarco", PLAYS, "Inter"),
+              ("Lautaro", TEAM, "Barella"), ("Barella", TEAM, "Lautaro"),
+              ("Lautaro", TEAM, "Dimarco"), ("Dimarco", TEAM, "Lautaro"),
+              ("Barella", TEAM, "Dimarco"), ("Dimarco", TEAM, "Barella"), *extra}
+    g = BiTemporalGraph.from_triples(before, valid_from=0)
+    apply_ops(g, EXPLICIT, at=1)
+    return g, JudgeContext("", EXPLICIT, localize(g, EXPLICIT, at=1), g, 1, [PLAYS, TEAM, FRIEND])
+
+
+def test_neighbour_linked_by_another_relation_still_gets_the_valid_option():
+    """Messi đã là bạn của Lautaro: cặp vẫn tới bước xét duyệt và nhận cạnh đồng đội như Barella, Dimarco."""
+    g, ctx = _inter_graph({("Messi", FRIEND, "Lautaro")})
+    client = FakeLLMClient([{"invalidate": []}, {"add": [{"idx": 0, "r": TEAM, "direction": "subject_first"}]}])
+    j = LLMJudge(client, batch_size=None)
+    kept = j._drop_held(group_add(ctx.loc), ctx)
+    assert sorted(kept[0].neighbors) == ["Barella", "Dimarco", "Lautaro"]
+    ops = j.judge(ctx)
+    assert Op(OpKind.ADD, "Messi", TEAM, "Lautaro") in ops
+
+
+def test_neighbour_that_already_holds_every_valid_option_is_dropped():
+    """Messi đã là đồng đội hai chiều của Lautaro: không còn gì để thêm cho cặp này, mẫu chỉ còn Barella và Dimarco,
+    đúng như khi bước khoanh vùng loại cặp đã nối."""
+    g, ctx = _inter_graph({("Messi", TEAM, "Lautaro"), ("Lautaro", TEAM, "Messi")})
+    j = LLMJudge(FakeLLMClient([]), batch_size=None)
+    assert frozenset({"Messi", "Lautaro"}) in ctx.loc.add_pairs
+    kept = j._drop_held(group_add(ctx.loc), ctx)
+    assert [sorted(p.neighbors) for p in kept] == [["Barella", "Dimarco"]]

@@ -16,7 +16,7 @@ class CutCandidate:
 @dataclass(frozen=True)
 class AddCandidate:
     subject: str                 # a: đầu cạnh mới (a, r, b)
-    neighbor: str                # n: hàng xóm của b chưa nối với a
+    neighbor: str                # n: hàng xóm của b (có thể đã nối với a bằng một quan hệ khác)
     via: Triple                  # cạnh b–n làm bằng chứng bối cảnh
 
 
@@ -74,7 +74,9 @@ def localize(graph: BiTemporalGraph, explicit_ops: list[Op], at: int, symmetric_
         by_n: dict[str, set[Triple]] = {}                      # cạnh b–n theo n: duyệt edges_of(b) MỘT lần
         for tr in graph.edges_of(b, at):
             by_n.setdefault(tr[2] if tr[0] == b else tr[0], set()).add(tr)
-        fresh = set(by_n) - graph.neighbors(a, at) - {a, b}
+        # Mọi hàng xóm của b, kể cả hàng xóm đã nối với a bằng một quan hệ khác (bạn bè cũ nay thành đồng đội). Ứng viên
+        # mà a đã có sẵn mọi lựa chọn hợp lệ được bước xét duyệt bỏ qua (LLMJudge._drop_held), không loại theo cặp ở đây.
+        fresh = set(by_n) - {a, b}
         for n in sorted(fresh):
             # MỖI cạnh bối cảnh b–n một ứng viên: n nối với b qua k quan hệ → k ứng viên (a, n), mỗi cái một `via`,
             # để bộ phán theo mẫu thấy đủ k mẫu (vd. X vừa là board member vừa là owner của b → 2 mẫu, 2 quan hệ
