@@ -48,7 +48,7 @@ def plan(phase: str) -> list[dict]:
     else:
         n_k, job = 8, "symrev_seeded"
         # s3..s6 (tin 250..750) đẩy trước, mỗi tài khoản một kernel, khi lượt 1 của các tin này đã có; s1, s2, s7, s8 sau
-        owners = [accts[4], accts[4], accts[0], accts[1], accts[2], accts[3], accts[5], accts[5]]
+        owners = [accts[4], accts[4], accts[0], accts[1], accts[0], accts[3], accts[5], accts[5]]
     out = []
     for j in range(n_k):
         off, lim = N * j // n_k, N * (j + 1) // n_k
@@ -61,7 +61,8 @@ def plan(phase: str) -> list[dict]:
 
 
 # Kernel dự phòng (cùng lát tin, tài khoản khác) khi kernel chính nằm lâu ở QUEUED: thư mục <slug>b, <slug>c trong lanes/.
-BACKUP = {"kgu-symrev-k1-1": ["hunghoang111445121", "spamornahemail"], "kgu-symrev-k1-4": ["quockhanhh05", "tqkhanh05"]}
+BACKUP = {"kgu-symrev-k1-1": ["hunghoang111445121", "spamornahemail"], "kgu-symrev-k1-4": ["quockhanhh05", "tqkhanh05"],
+          "kgu-symrev-s4": ["quockhanhh05"], "kgu-symrev-s7": ["luucuong"]}
 
 
 def entries(phase: str) -> list[dict]:
@@ -102,7 +103,7 @@ def kaggle(owner: str, *args: str) -> str:
 
 
 def make(phase: str) -> None:
-    for k in plan(phase):
+    for k in entries(phase):
         d = LANES / k["slug"]
         d.mkdir(parents=True, exist_ok=True)
         (d / "kernel.py").write_text(STUB.format(slug=k["slug"], job=k["env"]["IMPLICIT_JOB"], off=k["range"][0],
@@ -147,7 +148,7 @@ def share(phase: str) -> None:
 
 def push(phase: str) -> None:
     only = set(sys.argv[3].split(",")) if len(sys.argv) > 3 else None     # vd: push seeded s3,s4
-    for k in plan(phase):
+    for k in entries(phase):
         if only and k["slug"].rsplit("-", 1)[-1] not in only:
             continue
         print(k["ref"], "->", kaggle(k["owner"], "kernels", "push", "-p", str(LANES / k["slug"])).splitlines()[-1])
@@ -227,7 +228,7 @@ def watch(_: str) -> None:
     Kernel chưa đẩy lên (thư mục lanes/ có nhưng Kaggle chưa có) hiện "chưa đẩy". --once: in một lần rồi thôi."""
     import time
     from concurrent.futures import ThreadPoolExecutor
-    ks = entries("k1") + plan("seeded")
+    ks = entries("k1") + entries("seeded")
 
     def status(k: dict) -> str:
         out = kaggle(k["owner"], "kernels", "status", k["ref"])
