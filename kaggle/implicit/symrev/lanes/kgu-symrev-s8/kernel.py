@@ -1,5 +1,6 @@
 """Kernel kgu-symrev-s8: ChainUpdate, vế sinh hai chiều, job symrev_seeded, tin [875, 1000). Sinh bởi kaggle/implicit/symrev/symrev.py."""
 import json
+import re
 import os
 import subprocess
 

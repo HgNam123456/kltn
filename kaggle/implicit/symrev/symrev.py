@@ -16,6 +16,7 @@ Dùng (trên máy, thư mục gốc repo):
 Token: ngocnam2005 dùng biến môi trường KAGGLE_API_TOKEN sẵn có, các tài khoản khác đọc từ tệp trong thư mục người dùng
 (không nằm trong repo)."""
 import json
+import re
 import os
 import subprocess
 import sys
@@ -44,7 +45,8 @@ def plan(phase: str) -> list[dict]:
         owners = accts
     else:
         n_k, job = 8, "symrev_seeded"
-        owners = [a for a in accts for _ in range(2)]
+        # s3..s6 (tin 250..750) đẩy trước, mỗi tài khoản một kernel, khi lượt 1 của các tin này đã có; s1, s2, s7, s8 sau
+        owners = [accts[0], accts[1], accts[0], accts[1], accts[2], accts[3], accts[2], accts[3]]
     out = []
     for j in range(n_k):
         off, lim = N * j // n_k, N * (j + 1) // n_k
@@ -56,8 +58,23 @@ def plan(phase: str) -> list[dict]:
     return out
 
 
+# Kernel dự phòng (cùng lát tin, tài khoản khác) khi kernel chính nằm lâu ở QUEUED: thư mục <slug>b trong lanes/.
+BACKUP = {"kgu-symrev-k1-1": "hunghoang111445121", "kgu-symrev-k1-4": "quockhanhh05"}
+
+
+def entries(phase: str) -> list[dict]:
+    out = []
+    for k in plan(phase):
+        out.append(k)
+        if k["slug"] in BACKUP:
+            o = BACKUP[k["slug"]]
+            out.append({**k, "owner": o, "slug": k["slug"] + "b", "ref": f"{o}/{k['slug']}b"})
+    return out
+
+
 STUB = '''"""Kernel {slug}: ChainUpdate, vế sinh hai chiều, job {job}, tin [{off}, {lim}). Sinh bởi kaggle/implicit/symrev/symrev.py."""
 import json
+import re
 import os
 import subprocess
 
@@ -98,7 +115,10 @@ def make(phase: str) -> None:
 
 
 def push(phase: str) -> None:
+    only = set(sys.argv[3].split(",")) if len(sys.argv) > 3 else None     # vd: push seeded s3,s4
     for k in plan(phase):
+        if only and k["slug"].rsplit("-", 1)[-1] not in only:
+            continue
         print(k["ref"], "->", kaggle(k["owner"], "kernels", "push", "-p", str(LANES / k["slug"])).splitlines()[-1])
 
 
@@ -109,18 +129,21 @@ def last_progress(owner: str, ref: str) -> str:
             "with api.build_kaggle_client() as k:\n"
             "    r = ApiListKernelSessionOutputRequest(); r.user_name, r.kernel_slug = u, s\n"
             "    out = k.kernels.kernels_api_client.list_kernel_session_output(r)\n"
-            "log = ''.join(getattr(e, 'data', str(e)) for e in out.log)\n"
-            "lines = [l for l in log.splitlines() if '[tiến độ]' in l or l.startswith('###')]\n"
-            "print('\\n'.join(lines[-3:]) if lines else '(chưa có dòng tiến độ)')\n")
+            "print(''.join(getattr(e, 'data', str(e)) for e in out.log))\n")
     p = subprocess.run([sys.executable, "-c", code], env=env_for(owner), capture_output=True, text=True, encoding="utf8")
-    if p.stdout.strip():
-        return p.stdout.strip()
-    err = p.stderr.strip().splitlines()
-    return f"(không đọc được log: {err[-1][:120] if err else 'không rõ'})"
+    if p.returncode != 0:
+        err = p.stderr.strip().splitlines()
+        return f"(không đọc được log: {err[-1][:120] if err else 'không rõ'})"
+    raw = p.stdout
+    # log trả về dạng chuỗi JSON [{"stream_name":..,"data":".."}, ...]: lấy lại phần "data"
+    datas = [json.loads('"' + m + '"') for m in re.findall(r'"data":"((?:[^"\\]|\\.)*)"', raw)]
+    log = "".join(datas) if datas else raw
+    lines = [ln for ln in log.splitlines() if "[tiến độ]" in ln or ln.startswith("###")]
+    return "\n".join(lines[-3:]) if lines else "(chưa có dòng tiến độ)"
 
 
 def track(phase: str) -> None:
-    for k in plan(phase):
+    for k in entries(phase):
         st = kaggle(k["owner"], "kernels", "status", k["ref"]).splitlines()[-1]
         st = st.split("status")[-1].strip(' "') if "status" in st else st
         print(f"== {k['ref']}  tin {k['range'][0]}-{k['range'][1]}: {st}")
@@ -128,11 +151,18 @@ def track(phase: str) -> None:
 
 
 def fetch(phase: str) -> None:
-    for k in plan(phase):
+    got = set()
+    for k in entries(phase):
+        if k["range"] in got:
+            continue
+        if any((RESULTS / k["slug"]).glob("out/*/*/summary.json")):   # đã tải
+            got.add(k["range"])
+            continue
         st = kaggle(k["owner"], "kernels", "status", k["ref"])
         if "COMPLETE" not in st:
             print(k["ref"], "chưa xong:", st.splitlines()[-1])
             continue
+        got.add(k["range"])
         d = RESULTS / k["slug"]
         d.mkdir(parents=True, exist_ok=True)
         kaggle(k["owner"], "kernels", "output", k["ref"], "-p", str(d), "-o")
@@ -148,7 +178,9 @@ def merge() -> None:
             if line.strip():
                 r = json.loads(line)
                 rows[r["idx"]] = line
-    assert len(rows) == N, f"chỉ có {len(rows)}/{N} tin từ {len(files)} tệp"
+    if "--partial" not in sys.argv:          # --partial: ghi seed cho các tin đã có (lượt 2..3 của chúng chạy được ngay)
+        assert len(rows) == N, f"chỉ có {len(rows)}/{N} tin từ {len(files)} tệp"
+    print(f"{len(rows)}/{N} tin")
     allrev = RESULTS / "symrev_k1_all.jsonl"
     allrev.write_text("\n".join(rows[i] for i in sorted(rows)) + "\n", encoding="utf8", newline="\n")
     base = Path(os.environ.get("SYMREV_BASE", r"C:\Users\ADMIN\Desktop\kltn\results\kaggle\implicit\chainupdate_addfix\addfix_k3.jsonl"))
