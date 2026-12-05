@@ -59,9 +59,23 @@ for st in STAGES:
                "KGU_DEADLINE": str(DEADLINE - 600)}
         print(f"### {st['name']} bắt đầu, còn {left_h:.2f} giờ, commit {rec['commit'][:7]}", flush=True)
         save()
-        p = subprocess.Popen(["python", "-u", f"{KLTN}/{RUNNERS[st['runner']]}"], env=env, start_new_session=True)
+        # Đầu ra của runner đi qua ống rồi print lại: Colab không hiện đầu ra ghi thẳng vào fd của tiến trình con.
+        p = subprocess.Popen(["python", "-u", f"{KLTN}/{RUNNERS[st['runner']]}"], env=env, start_new_session=True,
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+
+        def _pump(stream=p.stdout):
+            for raw in iter(stream.readline, b""):     # lỗi in một dòng không được dừng ống (ống đầy thì runner treo)
+                try:
+                    print(raw.decode("utf8", "replace").rstrip("\n"), flush=True)
+                except Exception:
+                    pass
+
+        import threading
+        pump = threading.Thread(target=_pump, daemon=True)
+        pump.start()
         try:
             rec["returncode"] = p.wait(timeout=max(60, DEADLINE - time.time() - 300))
+            pump.join(timeout=10)
             rec["status"] = "ok" if rec["returncode"] == 0 else "error"
         except subprocess.TimeoutExpired:
             os.killpg(p.pid, signal.SIGKILL)      # cả cây tiến trình: EDC, venv, llama-server
