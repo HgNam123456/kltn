@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -247,20 +248,37 @@ def main() -> None:
             done = len(records)
             mins = (time.time() - t0) / 60
             calls = sum(int(r.get("n_llm_calls", 0) or 0) for r in records)
+            # Số lệnh gọi đã gửi tính cả tin đang chạy dở: đếm dòng của log LLM (KGU_LLM_LOG) nếu có.
+            live = ""
+            llm_log = os.environ.get("KGU_LLM_LOG")
+            if llm_log and os.path.exists(llm_log):
+                with open(llm_log, "rb") as fh:
+                    live = f" (đã gửi {sum(1 for _ in fh)} lệnh)"
             eta = mins / done * (n_todo - done) if done else float("nan")
-            print(f"[tiến độ] {args.out.name}: {done}/{n_todo} tin, {calls} lệnh gọi LLM, {mins:.1f} phút, "
+            print(f"[tiến độ] {args.out.name}: {done}/{n_todo} tin, {calls} lệnh gọi LLM{live}, {mins:.1f} phút, "
                   f"còn khoảng {eta:.0f} phút{' (xong)' if final else ''}", flush=True)
             prog_path.write_text(json.dumps({"done": done, "total": n_todo, "llm_calls": calls, "minutes": round(mins, 2),
                                              "eta_minutes": None if eta != eta else round(eta, 1), "final": final}),
                                  encoding="utf8")
 
+        # In tiến độ theo đồng hồ, không theo lúc có tin xong: pool.map trả kết quả đúng thứ tự, một tin dài
+        # giữ các tin sau lại nên có thể nhiều phút không có tin nào được trả về.
+        stop_progress = threading.Event()
+
+        def progress_loop() -> None:
+            while not stop_progress.wait(args.progress_every):
+                try:
+                    progress()
+                except Exception:
+                    pass
+
+        if args.progress_every > 0:
+            threading.Thread(target=progress_loop, daemon=True).start()
         for rec in tqdm(pool.map(work, todo), total=n_todo, desc=f"{args.extractor}+{args.judge}", mininterval=30):
             f.write(json.dumps(rec, ensure_ascii=False) + "\n")
             f.flush()
             records.append(rec)
-            if args.progress_every > 0 and time.time() - last >= args.progress_every:
-                last = time.time()
-                progress()
+        stop_progress.set()
         progress(final=True)
 
     tag = f"{args.extractor}+{args.judge}" + (f"[batch={args.judge_batch},gate={args.judge_gate}]" if args.judge == "llm" else "")
