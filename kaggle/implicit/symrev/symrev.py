@@ -48,7 +48,7 @@ def plan(phase: str) -> list[dict]:
     else:
         n_k, job = 8, "symrev_seeded"
         # s3..s6 (tin 250..750) đẩy trước, mỗi tài khoản một kernel, khi lượt 1 của các tin này đã có; s1, s2, s7, s8 sau
-        owners = [accts[0], accts[1], accts[0], accts[1], accts[2], accts[3], accts[2], accts[3]]
+        owners = [accts[4], accts[4], accts[0], accts[1], accts[2], accts[3], accts[5], accts[5]]
     out = []
     for j in range(n_k):
         off, lim = N * j // n_k, N * (j + 1) // n_k
