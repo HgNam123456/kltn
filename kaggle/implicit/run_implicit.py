@@ -103,7 +103,7 @@ sh("pip install -q huggingface_hub pydantic 'openai>=1' tqdm")
 
 # 1. llama-server (binary cache) + model. Ảnh Kaggle 11/2026 (Python 3.13) không còn libcudart.so.12 mà binary
 # cache (build 09/2026) cần → cài CUDA 12 runtime từ pip và trỏ LD_LIBRARY_PATH; nếu ldd vẫn báo thiếu thì build lại.
-cached = find_dir("llama-server")                 # dataset cache của bất kỳ tài khoản nào; không có thì build trong kernel
+cached = os.environ.get("LLAMA_SERVER_DIR") or find_dir("llama-server")   # Colab: thư mục chứa binary; Kaggle: dataset cache của bất kỳ tài khoản nào; không có thì build trong kernel
 bin_dir = f"{WORK}/llama-bin"
 os.makedirs(bin_dir, exist_ok=True)
 if cached:
