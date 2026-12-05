@@ -115,6 +115,36 @@ def make(phase: str) -> None:
         print("made", d)
 
 
+ZIP_CELL = '''# Gói kết quả thành một tệp để tải về (Output -> ketqua_{slug}.zip), bỏ binary llama-server và model.
+import zipfile, pathlib
+root = pathlib.Path("/kaggle/working/out")
+with zipfile.ZipFile("/kaggle/working/ketqua_{slug}.zip", "w", zipfile.ZIP_DEFLATED) as z:
+    for p in root.rglob("*"):
+        if p.is_file() and p.suffix in (".jsonl", ".json", ".txt", ".log") and "llama-bin" not in p.parts:
+            z.write(p, p.relative_to(root))
+print("xong:", "/kaggle/working/ketqua_{slug}.zip")
+'''
+
+
+def share(phase: str) -> None:
+    """Notebook .ipynb chạy độc lập để gửi người khác: Import vào Kaggle, bật GPU T4 x2 + Internet, Save & Run All."""
+    only = set(sys.argv[3].split(",")) if len(sys.argv) > 3 else None
+    d = HERE / "share"
+    d.mkdir(exist_ok=True)
+    for k in plan(phase):
+        if only and k["slug"].rsplit("-", 1)[-1] not in only:
+            continue
+        code = STUB.format(slug=k["slug"], job=k["env"]["IMPLICIT_JOB"], off=k["range"][0], lim=k["range"][1],
+                           branch=BRANCH, env=json.dumps(k["env"]))
+        cells = [{"cell_type": "code", "metadata": {}, "execution_count": None, "outputs": [],
+                  "source": src.splitlines(keepends=True)} for src in (code, ZIP_CELL.format(slug=k["slug"]))]
+        nb = {"cells": cells, "metadata": {"kernelspec": {"name": "python3", "display_name": "Python 3", "language": "python"},
+                                           "language_info": {"name": "python"}}, "nbformat": 4, "nbformat_minor": 5}
+        p = d / f"{k['slug']}.ipynb"
+        p.write_text(json.dumps(nb, ensure_ascii=False, indent=1), encoding="utf8")
+        print("made", p)
+
+
 def push(phase: str) -> None:
     only = set(sys.argv[3].split(",")) if len(sys.argv) > 3 else None     # vd: push seeded s3,s4
     for k in plan(phase):
@@ -219,4 +249,4 @@ def watch(_: str) -> None:
 
 if __name__ == "__main__":
     cmd, phase = sys.argv[1], (sys.argv[2] if len(sys.argv) > 2 and not sys.argv[2].startswith("--") else "")
-    {"make": make, "push": push, "track": track, "fetch": fetch, "watch": watch}.get(cmd, lambda _: merge())(phase)
+    {"make": make, "share": share, "push": push, "track": track, "fetch": fetch, "watch": watch}.get(cmd, lambda _: merge())(phase)
