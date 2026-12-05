@@ -1,0 +1,164 @@
+"""ChainUpdate, vế sinh hai chiều: chạy lại phần cần thêm trên nhiều kernel Kaggle (4 tài khoản, mỗi tài khoản 2 phiên GPU).
+
+Hai giai đoạn:
+  k1      lần gọi 1, CHỈ các mẫu thêm theo chiều ngược, chia 4 kernel (mỗi tài khoản một kernel)
+  merge   (trên máy) ghép lần gọi 1 một chiều đã có (addfix_k3.jsonl) với các tệp symrev_k1_* thành seed hai chiều
+          kaggle/implicit/symrev/seed_sym_call1.jsonl, in kết quả K = 1 hai chiều
+  seeded  lần gọi 2..3 từ seed hai chiều, chia 8 kernel (mỗi tài khoản hai kernel)
+Mỗi kernel dùng cả hai GPU (hai llama-server, lát tin chia đôi), xem job symrev_* trong run_implicit.py.
+
+Dùng (trên máy, thư mục gốc repo):
+  python kaggle/implicit/symrev/symrev.py make k1|seeded     sinh thư mục kernel trong kaggle/implicit/symrev/lanes/
+  python kaggle/implicit/symrev/symrev.py push k1|seeded     đẩy các kernel (token theo tài khoản)
+  python kaggle/implicit/symrev/symrev.py track k1|seeded    trạng thái + dòng [tiến độ] mới nhất của từng kernel
+  python kaggle/implicit/symrev/symrev.py fetch k1|seeded    tải output của các kernel đã xong về results/kaggle/implicit/symrev/
+  python kaggle/implicit/symrev/symrev.py merge              ghép seed sau giai đoạn k1
+Token: ngocnam2005 dùng biến môi trường KAGGLE_API_TOKEN sẵn có, các tài khoản khác đọc từ tệp trong thư mục người dùng
+(không nằm trong repo)."""
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+HOME = Path.home()
+ACCOUNTS = {                                   # tài khoản -> tệp token (None: dùng KAGGLE_API_TOKEN của môi trường)
+    "ngocnam2005": None,
+    "hunghoang111445121": HOME / ".kaggle_alt" / "access_token",
+    "quockhanhh05": HOME / ".kaggle_acc3" / "access_token",
+    "luucuong": HOME / ".kaggle_acc4" / "access_token",
+}
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[2]
+LANES = HERE / "lanes"
+RESULTS = REPO / "results" / "kaggle" / "implicit" / "symrev"
+BRANCH = "chainupdate-sym"
+N = 1000
+SEED = "kaggle/implicit/symrev/seed_sym_call1.jsonl"
+
+
+def plan(phase: str) -> list[dict]:
+    accts = list(ACCOUNTS)
+    if phase == "k1":
+        n_k, job = 4, "symrev_k1"
+        owners = accts
+    else:
+        n_k, job = 8, "symrev_seeded"
+        owners = [a for a in accts for _ in range(2)]
+    out = []
+    for j in range(n_k):
+        off, lim = N * j // n_k, N * (j + 1) // n_k
+        env = {"IMPLICIT_JOB": job, "SYMREV_OFFSET": str(off), "SYMREV_LIMIT": str(lim)}
+        if phase == "seeded":
+            env.update({"SYMREV_SEED": SEED, "SYMREV_K": "3"})
+        slug = f"kgu-symrev-{'k1-' if phase == 'k1' else 's'}{j + 1}"
+        out.append({"owner": owners[j], "slug": slug, "ref": f"{owners[j]}/{slug}", "env": env, "range": (off, lim)})
+    return out
+
+
+STUB = '''"""Kernel {slug}: ChainUpdate, vế sinh hai chiều, job {job}, tin [{off}, {lim}). Sinh bởi kaggle/implicit/symrev/symrev.py."""
+import json
+import os
+import subprocess
+
+BRANCH = "{branch}"
+os.environ["KGU_BRANCH"] = BRANCH
+os.environ["LANE_STAGES"] = json.dumps([{{"name": "{slug}", "runner": "implicit", "env": {env}}}])
+SRC = "/tmp/kltn_lane"
+subprocess.run(f"git clone -q --depth 1 -b {{BRANCH}} https://github.com/HgNam123456/kltn.git {{SRC}}", shell=True, check=True)
+exec(open(f"{{SRC}}/kaggle/night/run_lane.py", encoding="utf-8").read())
+'''
+
+
+def env_for(owner: str) -> dict:
+    env = {**os.environ, "PYTHONUTF8": "1"}
+    tok = ACCOUNTS[owner]
+    if tok is not None:
+        env["KAGGLE_API_TOKEN"] = tok.read_text(encoding="utf8").strip()
+    return env
+
+
+def kaggle(owner: str, *args: str) -> str:
+    p = subprocess.run(["kaggle", *args], env=env_for(owner), capture_output=True, text=True, encoding="utf8")
+    return (p.stdout + p.stderr).strip()
+
+
+def make(phase: str) -> None:
+    for k in plan(phase):
+        d = LANES / k["slug"]
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "kernel.py").write_text(STUB.format(slug=k["slug"], job=k["env"]["IMPLICIT_JOB"], off=k["range"][0],
+                                                 lim=k["range"][1], branch=BRANCH, env=json.dumps(k["env"])),
+                                     encoding="utf8", newline="\n")
+        meta = {"id": k["ref"], "title": k["slug"], "code_file": "kernel.py", "language": "python", "kernel_type": "script",
+                "is_private": True, "enable_gpu": True, "enable_internet": True,
+                "dataset_sources": [f"{k['owner']}/llama-server-cuda"], "competition_sources": [], "kernel_sources": []}
+        (d / "kernel-metadata.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf8", newline="\n")
+        print("made", d)
+
+
+def push(phase: str) -> None:
+    for k in plan(phase):
+        print(k["ref"], "->", kaggle(k["owner"], "kernels", "push", "-p", str(LANES / k["slug"])).splitlines()[-1])
+
+
+def last_progress(owner: str, ref: str) -> str:
+    code = ("from kaggle import api\n"
+            "from kagglesdk.kernels.types.kernels_api_service import ApiListKernelSessionOutputRequest\n"
+            f"u, s = {ref!r}.split('/')\n"
+            "with api.build_kaggle_client() as k:\n"
+            "    r = ApiListKernelSessionOutputRequest(); r.user_name, r.kernel_slug = u, s\n"
+            "    out = k.kernels.kernels_api_client.list_kernel_session_output(r)\n"
+            "log = ''.join(getattr(e, 'data', str(e)) for e in out.log)\n"
+            "lines = [l for l in log.splitlines() if '[tiến độ]' in l or l.startswith('###')]\n"
+            "print('\\n'.join(lines[-3:]) if lines else '(chưa có dòng tiến độ)')\n")
+    p = subprocess.run([sys.executable, "-c", code], env=env_for(owner), capture_output=True, text=True, encoding="utf8")
+    if p.stdout.strip():
+        return p.stdout.strip()
+    err = p.stderr.strip().splitlines()
+    return f"(không đọc được log: {err[-1][:120] if err else 'không rõ'})"
+
+
+def track(phase: str) -> None:
+    for k in plan(phase):
+        st = kaggle(k["owner"], "kernels", "status", k["ref"]).splitlines()[-1]
+        st = st.split("status")[-1].strip(' "') if "status" in st else st
+        print(f"== {k['ref']}  tin {k['range'][0]}-{k['range'][1]}: {st}")
+        print("   " + last_progress(k["owner"], k["ref"]).replace("\n", "\n   "))
+
+
+def fetch(phase: str) -> None:
+    for k in plan(phase):
+        st = kaggle(k["owner"], "kernels", "status", k["ref"])
+        if "COMPLETE" not in st:
+            print(k["ref"], "chưa xong:", st.splitlines()[-1])
+            continue
+        d = RESULTS / k["slug"]
+        d.mkdir(parents=True, exist_ok=True)
+        kaggle(k["owner"], "kernels", "output", k["ref"], "-p", str(d), "-o")
+        print(k["ref"], "->", d)
+
+
+def merge() -> None:
+    files = sorted(RESULTS.glob("kgu-symrev-k1-*/**/symrev_k1_*_*.jsonl"))
+    files = [f for f in files if ".part" not in f.name]
+    rows = {}
+    for f in files:
+        for line in f.read_text(encoding="utf8").splitlines():
+            if line.strip():
+                r = json.loads(line)
+                rows[r["idx"]] = line
+    assert len(rows) == N, f"chỉ có {len(rows)}/{N} tin từ {len(files)} tệp"
+    allrev = RESULTS / "symrev_k1_all.jsonl"
+    allrev.write_text("\n".join(rows[i] for i in sorted(rows)) + "\n", encoding="utf8", newline="\n")
+    base = Path(os.environ.get("SYMREV_BASE", r"C:\Users\ADMIN\Desktop\kltn\results\kaggle\implicit\chainupdate_addfix\addfix_k3.jsonl"))
+    subprocess.run([sys.executable, "scripts/score_chainupdate.py", "--data", "data/chainupdate/chainupdate.jsonl", str(base),
+                    "--plus", str(allrev), "--write-seed", str(REPO / SEED), "--max-round", "1",
+                    "--json", str(RESULTS / "score_k1_sym.json")],
+                   cwd=REPO, env={**os.environ, "PYTHONPATH": str(REPO), "PYTHONIOENCODING": "utf-8"}, check=True)
+    print("seed ->", REPO / SEED)
+
+
+if __name__ == "__main__":
+    cmd, phase = sys.argv[1], (sys.argv[2] if len(sys.argv) > 2 else "")
+    {"make": make, "push": push, "track": track, "fetch": fetch}.get(cmd, lambda _: merge())(phase)

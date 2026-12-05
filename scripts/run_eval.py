@@ -157,10 +157,14 @@ def main() -> None:
     ap.add_argument("--judge-batch", type=int, default=1, help="mẫu / lệnh gọi LLM judge; 0 = cả pha một lệnh gọi")
     ap.add_argument("--judge-gate", type=float, default=None,
                     help="phương án C: ngưỡng đồng xuất hiện để cổng cấu trúc lọc mẫu trước LLM (vd 0.5); bỏ = LLM thuần")
-    ap.add_argument("--judge-gate-sides", choices=["both", "cut", "add", "cut_rejected"], default="both",
+    ap.add_argument("--judge-gate-sides", choices=["both", "cut", "add", "cut_rejected", "add_reverse"], default="both",
                     help="vế có bước lọc theo cấu trúc: both (mặc định); add = chỉ lọc vế sinh, mọi nhóm của vế cắt tới LLM; "
                          "cut = chỉ lọc vế cắt; cut_rejected = CHỈ gửi LLM các nhóm của vế cắt mà bước lọc giữ nguyên "
-                         "(không xét gì khác), để ghép với một lượt có lọc đã chạy")
+                         "(không xét gì khác), để ghép với một lượt có lọc đã chạy; add_reverse = CHỈ các nhóm vế sinh "
+                         "theo chiều ngược (cần KGU_SYMMETRIC_ADD=1), để ghép với một lượt vế sinh một chiều đã chạy")
+    ap.add_argument("--progress-every", type=float, default=60.0,
+                    help="cứ bao nhiêu giây in một dòng [tiến độ] (số tin xong, lệnh gọi LLM, phút đã chạy, ước lượng còn lại) "
+                         "và ghi <out>.progress.json, để theo dõi kernel")
     ap.add_argument("--seed-call1", type=Path, default=None,
                     help="tệp record chứa kết quả lần gọi 1 đã có (idx, judged_ops); lần gọi 1 không hỏi bước xét duyệt mà "
                          "ghi các thao tác này, rồi chạy tiếp các lần gọi 2..K. Mẫu không có trong tệp bị ghi là lỗi")
@@ -236,10 +240,28 @@ def main() -> None:
             raw = src.read_text(encoding="utf8") if src.is_file() else args.only_idx
             only = {int(x) for x in raw.replace("\n", ",").split(",") if x.strip()}
             todo = [i for i in todo if examples[i].idx in only]
-        for rec in tqdm(pool.map(work, todo), total=len(todo), desc=f"{args.extractor}+{args.judge}"):
+        n_todo, last = len(todo), time.time()
+        prog_path = args.out.with_name(args.out.name + ".progress.json")
+
+        def progress(final: bool = False) -> None:   # dòng [tiến độ] để đọc log kernel, cùng nội dung ghi ra <out>.progress.json
+            done = len(records)
+            mins = (time.time() - t0) / 60
+            calls = sum(int(r.get("n_llm_calls", 0) or 0) for r in records)
+            eta = mins / done * (n_todo - done) if done else float("nan")
+            print(f"[tiến độ] {args.out.name}: {done}/{n_todo} tin, {calls} lệnh gọi LLM, {mins:.1f} phút, "
+                  f"còn khoảng {eta:.0f} phút{' (xong)' if final else ''}", flush=True)
+            prog_path.write_text(json.dumps({"done": done, "total": n_todo, "llm_calls": calls, "minutes": round(mins, 2),
+                                             "eta_minutes": None if eta != eta else round(eta, 1), "final": final}),
+                                 encoding="utf8")
+
+        for rec in tqdm(pool.map(work, todo), total=n_todo, desc=f"{args.extractor}+{args.judge}", mininterval=30):
             f.write(json.dumps(rec, ensure_ascii=False) + "\n")
             f.flush()
             records.append(rec)
+            if args.progress_every > 0 and time.time() - last >= args.progress_every:
+                last = time.time()
+                progress()
+        progress(final=True)
 
     tag = f"{args.extractor}+{args.judge}" + (f"[batch={args.judge_batch},gate={args.judge_gate}]" if args.judge == "llm" else "")
     if args.judge == "llm" and args.judge_gate_sides != "both":   # tag cũ giữ nguyên khi lọc cả hai vế

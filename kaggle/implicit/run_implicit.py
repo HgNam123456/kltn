@@ -71,12 +71,22 @@ def timed(name: str, cmd: str, env: dict, max_h: float = 4.0, reserve_min: float
     t0 = time.time()
     log = open(f"{OUT}/logs/{name}.log", "w")
     p = subprocess.Popen(cmd, shell=True, env=env, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
-    try:
-        rc = p.wait(timeout=budget)
-        status = "ok" if rc == 0 else f"error rc={rc}"
-    except subprocess.TimeoutExpired:
-        os.killpg(p.pid, 9)
-        status = "killed: hết giờ"
+    # chép các dòng [tiến độ] của lượt chạy ra log của kernel để theo dõi
+    with open(f"{OUT}/logs/{name}.log", encoding="utf8", errors="replace") as tail:
+        while True:
+            try:
+                rc = p.wait(timeout=30)
+                status = "ok" if rc == 0 else f"error rc={rc}"
+                break
+            except subprocess.TimeoutExpired:
+                if time.time() - t0 > budget:
+                    os.killpg(p.pid, 9)
+                    status = "killed: hết giờ"
+                    break
+            finally:
+                for line in tail.read().splitlines():
+                    if line.startswith("[tiến độ]"):
+                        print(line, flush=True)
     log.close()
     summary["runs"][name] = {"status": status, "minutes": round((time.time() - t0) / 60, 1)}
     print(f"### {name}: {status} sau {summary['runs'][name]['minutes']} phút", flush=True)
@@ -313,6 +323,56 @@ elif JOB == "norule":
         timed(f"norule_k{k}_seeded", f"{common} --judge-gate-sides add --max-calls {k} --seed-call1 {OUT}/seed_call1.jsonl "
                                      f"--out {OUT}/norule_k{k}_seeded.jsonl",
               {**env1, "KGU_LLM_LOG": f"{OUT}/logs/norule_k{k}_seeded.llm.jsonl"}, max_h=float(os.environ.get("NORULE_H2", "9")))
+elif JOB in ("symrev_k1", "symrev_seeded"):
+    # ChainUpdate, vế sinh hai chiều (KGU_SYMMETRIC_ADD=1), cấu hình llm_gate_add, chạy theo lát tin [SYMREV_OFFSET, SYMREV_LIMIT):
+    #  symrev_k1      lần gọi 1, CHỈ các mẫu thêm theo chiều ngược (--judge-gate-sides add_reverse, mỗi mẫu một lệnh gọi),
+    #                 trên máy ghép với lần gọi 1 một chiều đã có thành seed hai chiều (kaggle/implicit/symrev/)
+    #  symrev_seeded  lần gọi 1 lấy từ seed hai chiều (SYMREV_SEED), chạy lại lần gọi 2..SYMREV_K; K = 2 lấy bằng --max-round 2
+    # Hai GPU: llama-server thứ hai trên GPU 1 (cổng 8081), lát tin chia đôi, mỗi nửa một tiến trình run_eval gọi một server.
+    # Mỗi tin chạy độc lập trên KG nền (--offset giữ đồ thị nền dùng chung), nên ghép hai nửa cho đúng kết quả của một lượt.
+    data = f"{KLTN}/data/chainupdate/chainupdate.jsonl"
+    off, lim = int(os.environ.get("SYMREV_OFFSET", "0")), int(os.environ.get("SYMREV_LIMIT", "1000"))
+    tag = f"_{off}_{lim}"
+    urls = ["http://127.0.0.1:8080/v1"]
+    cmd2 = cmd.replace("CUDA_VISIBLE_DEVICES=0", "CUDA_VISIBLE_DEVICES=1").replace("--port 8080", "--port 8081")
+    if len(summary["gpus"]) > 1 and lim - off > 1:
+        server2 = subprocess.Popen(cmd2, shell=True, stdout=open(f"{OUT}/server2.log", "ab"), stderr=subprocess.STDOUT)
+        for _ in range(180):
+            try:
+                if b"ok" in urllib.request.urlopen("http://127.0.0.1:8081/health", timeout=3).read():
+                    urls.append("http://127.0.0.1:8081/v1")
+                    break
+            except Exception:
+                pass
+            if server2.poll() is not None:
+                break
+            time.sleep(2)
+    summary["symrev_servers"] = urls
+    save()
+    cuts = [off + (lim - off) * j // len(urls) for j in range(len(urls) + 1)]
+    if JOB == "symrev_k1":
+        name, k = f"symrev_k1{tag}", "1"
+        extra, max_h = "--judge-gate-sides add_reverse --max-calls 1", float(os.environ.get("SYMREV_H", "4"))
+    else:
+        k = os.environ.get("SYMREV_K", "3")
+        name = f"symrev_k{k}_seeded{tag}"
+        extra = f"--judge-gate-sides add --max-calls {k} --seed-call1 {KLTN}/{os.environ['SYMREV_SEED']}"
+        max_h = float(os.environ.get("SYMREV_H", "10.5"))
+    parts = [f"{OUT}/{name}.part{j}.jsonl" for j in range(len(urls))]
+    procs = " & ".join(
+        f"(KGU_LLM_BASE_URL={u} KGU_LLM_LOG={OUT}/logs/{name}.part{j}.llm.jsonl python -u scripts/run_eval.py "
+        f"--jsonl {data} --extractor gold_explicit --judge llm --judge-batch 1 --judge-gate 0.5 --workers {WORKERS} "
+        f"--progress-every 60 --limit {cuts[j + 1]} --offset {cuts[j]} {extra} --out {parts[j]})"
+        for j, u in enumerate(urls))
+    timed(name, f"cd {KLTN} && {{ {procs} & wait; }}", {**ENV, "KGU_SYMMETRIC_ADD": "1"}, max_h=max_h)
+    with open(f"{OUT}/{name}.jsonl", "w", encoding="utf8") as fo:   # ghép các nửa (nửa nào hết giờ thì giữ phần đã ghi)
+        for pth in parts:
+            if os.path.exists(pth):
+                fo.write(open(pth, encoding="utf8").read())
+    if JOB == "symrev_seeded":
+        for r in range(1, int(k) + 1):
+            subprocess.run(f"cd {KLTN} && python scripts/score_chainupdate.py --data {data} {OUT}/{name}.jsonl --max-round {r} "
+                           f"> {OUT}/score_{name}_r{r}.txt 2>&1", shell=True, env=ENV)
 elif JOB == "elken":
     elken = f"{WORK}/elken"
     sh(f"git clone -q --depth 1 {ELKEN_REPO} {elken}")

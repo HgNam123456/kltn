@@ -212,8 +212,8 @@ class LLMJudge:
 
     def __init__(self, client: LLMClient, n_examples: int = 2, batch_size: int | None = 1,
                  gate: float | None = None, gate_sides: str = "both") -> None:
-        if gate_sides not in ("both", "cut", "add", "cut_rejected"):
-            raise ValueError(f"gate_sides phải là both, cut, add hoặc cut_rejected, không phải {gate_sides!r}")
+        if gate_sides not in ("both", "cut", "add", "cut_rejected", "add_reverse"):
+            raise ValueError(f"gate_sides phải là both, cut, add, cut_rejected hoặc add_reverse, không phải {gate_sides!r}")
         self.client = client
         self.n_examples = n_examples
         self.batch_size = batch_size
@@ -513,8 +513,20 @@ class LLMJudge:
         keep_add = add if self.gate_sides == "cut" else [
             p for p in add if any("%" in a for a in self._analogy(p, ctx))
             and (self._role(p, ctx) or (None, 0, 0, "unclear"))[3] != "host"]
+        if self.gate_sides == "add_reverse":    # CHỈ mẫu thêm theo chiều ngược (KGU_SYMMETRIC_ADD=1), cùng bước lọc như trên;
+            keep_add = [p for p in keep_add if self._is_reverse(p, ctx)]   # ghép với lượt một chiều đã chạy (mỗi mẫu một lệnh gọi)
+            self.n_gated += len(cut) + (len(add) - len(keep_add))
+            return [], keep_add
         self.n_gated += (len(cut) - len(keep_cut)) + (len(add) - len(keep_add))
         return keep_cut, keep_add
+
+    @staticmethod
+    def _is_reverse(p: AddPattern, ctx: JudgeContext) -> bool:
+        """Mẫu thêm theo chiều ngược: subject là đầu CUỐI b của một cạnh ADD tường minh (a, r, b) và other là a, tức ứng viên
+        (b, n) với n là hàng xóm của a. Cặp có cả cạnh (a, r, b) lẫn (b, r', a) tính là chiều thuận (đã có ở lượt một chiều)."""
+        adds = [op for op in ctx.explicit_ops if op.kind is OpKind.ADD]
+        forward = any(op.h == p.subject and op.t == p.other for op in adds)
+        return not forward and any(op.t == p.subject and op.h == p.other for op in adds)
 
     def _drop_held(self, add: list[AddPattern], ctx: JudgeContext) -> list[AddPattern]:
         """Bỏ ứng viên (a, X) mà a đã có sẵn MỌI lựa chọn hợp lệ của mẫu với X: không còn gì để thêm cho cặp đó.
