@@ -34,6 +34,7 @@ ELKEN_REPO = "https://github.com/THU-KEG/Event-Level-Knowledge-Editing.git"
 GGUF_REPO, GGUF_FILE = "unsloth/gemma-4-E4B-it-qat-GGUF", "gemma-4-E4B-it-qat-UD-Q4_K_XL.gguf"
 MTP_FILE = "mtp-gemma-4-E4B-it.gguf"
 WORK = "/kaggle/working"
+PORT = int(os.environ.get("LLAMA_PORT", "8080"))     # Colab tự giữ cổng 8080; server thứ hai dùng PORT + 1
 ROOT = os.environ.get("KGU_OUT", f"{WORK}/out")
 OUT = f"{ROOT}/{JOB}"
 KLTN = f"{WORK}/kltn"
@@ -142,7 +143,7 @@ from huggingface_hub import hf_hub_download  # noqa: E402
 
 model = hf_hub_download(GGUF_REPO, GGUF_FILE, local_dir=f"{WORK}/models")
 draft = hf_hub_download(GGUF_REPO, MTP_FILE, local_dir=f"{WORK}/models")
-COMMON = (f"CUDA_VISIBLE_DEVICES=0 {bin_dir}/llama-server -m {model} --alias local --host 127.0.0.1 --port 8080 -ngl 99 "
+COMMON = (f"CUDA_VISIBLE_DEVICES=0 {bin_dir}/llama-server -m {model} --alias local --host 127.0.0.1 --port {PORT} -ngl 99 "
           f"--jinja --temp 0")
 ATTEMPTS = [
     COMMON + f" --parallel {WORKERS} --cont-batching --kv-unified-per-slot 8192 --reasoning off --flash-attn on"
@@ -153,7 +154,7 @@ ATTEMPTS = [
 
 def healthy() -> bool:
     try:
-        return b"ok" in urllib.request.urlopen("http://127.0.0.1:8080/health", timeout=3).read()
+        return b"ok" in urllib.request.urlopen(f"http://127.0.0.1:{PORT}/health", timeout=3).read()
     except Exception:
         return False
 
@@ -176,7 +177,7 @@ summary["server_cmd"] = cmd
 save()
 
 ENV = {**os.environ, "PYTHONPATH": KLTN, "PYTHONIOENCODING": "utf8", "PYTHONUTF8": "1",
-       "KGU_LLM_BASE_URL": "http://127.0.0.1:8080/v1", "KGU_LLM_MODEL": "local", "KGU_LLM_API_KEY": "none",
+       "KGU_LLM_BASE_URL": f"http://127.0.0.1:{PORT}/v1", "KGU_LLM_MODEL": "local", "KGU_LLM_API_KEY": "none",
        "KGU_LLM_EXTRA_BODY": "{}"}
 
 # 2. việc
@@ -333,14 +334,14 @@ elif JOB in ("symrev_k1", "symrev_seeded"):
     data = f"{KLTN}/data/chainupdate/chainupdate.jsonl"
     off, lim = int(os.environ.get("SYMREV_OFFSET", "0")), int(os.environ.get("SYMREV_LIMIT", "1000"))
     tag = f"_{off}_{lim}"
-    urls = ["http://127.0.0.1:8080/v1"]
-    cmd2 = cmd.replace("CUDA_VISIBLE_DEVICES=0", "CUDA_VISIBLE_DEVICES=1").replace("--port 8080", "--port 8081")
+    urls = [f"http://127.0.0.1:{PORT}/v1"]
+    cmd2 = cmd.replace("CUDA_VISIBLE_DEVICES=0", "CUDA_VISIBLE_DEVICES=1").replace(f"--port {PORT}", f"--port {PORT + 1}")
     if len(summary["gpus"]) > 1 and lim - off > 1:
         server2 = subprocess.Popen(cmd2, shell=True, stdout=open(f"{OUT}/server2.log", "ab"), stderr=subprocess.STDOUT)
         for _ in range(180):
             try:
-                if b"ok" in urllib.request.urlopen("http://127.0.0.1:8081/health", timeout=3).read():
-                    urls.append("http://127.0.0.1:8081/v1")
+                if b"ok" in urllib.request.urlopen(f"http://127.0.0.1:{PORT + 1}/health", timeout=3).read():
+                    urls.append(f"http://127.0.0.1:{PORT + 1}/v1")
                     break
             except Exception:
                 pass
