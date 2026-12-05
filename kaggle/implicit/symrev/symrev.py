@@ -28,6 +28,8 @@ ACCOUNTS = {                                   # tài khoản -> tệp token (No
     "hunghoang111445121": HOME / ".kaggle_alt" / "access_token",
     "quockhanhh05": HOME / ".kaggle_acc3" / "access_token",
     "luucuong": HOME / ".kaggle_acc4" / "access_token",
+    "spamornahemail": HOME / ".kaggle_acc5" / "access_token",
+    "tqkhanh05": HOME / ".kaggle_acc6" / "access_token",
 }
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
@@ -58,17 +60,16 @@ def plan(phase: str) -> list[dict]:
     return out
 
 
-# Kernel dự phòng (cùng lát tin, tài khoản khác) khi kernel chính nằm lâu ở QUEUED: thư mục <slug>b trong lanes/.
-BACKUP = {"kgu-symrev-k1-1": "hunghoang111445121", "kgu-symrev-k1-4": "quockhanhh05"}
+# Kernel dự phòng (cùng lát tin, tài khoản khác) khi kernel chính nằm lâu ở QUEUED: thư mục <slug>b, <slug>c trong lanes/.
+BACKUP = {"kgu-symrev-k1-1": ["hunghoang111445121", "spamornahemail"], "kgu-symrev-k1-4": ["quockhanhh05", "tqkhanh05"]}
 
 
 def entries(phase: str) -> list[dict]:
     out = []
     for k in plan(phase):
         out.append(k)
-        if k["slug"] in BACKUP:
-            o = BACKUP[k["slug"]]
-            out.append({**k, "owner": o, "slug": k["slug"] + "b", "ref": f"{o}/{k['slug']}b"})
+        for o, suf in zip(BACKUP.get(k["slug"], []), "bcd"):
+            out.append({**k, "owner": o, "slug": k["slug"] + suf, "ref": f"{o}/{k['slug']}{suf}"})
     return out
 
 
@@ -191,6 +192,31 @@ def merge() -> None:
     print("seed ->", REPO / SEED)
 
 
+def watch(_: str) -> None:
+    """Bảng trạng thái mọi kernel symrev đã đẩy (cả hai giai đoạn, cả dự phòng), hỏi song song, in lại mỗi 5 giây.
+    Kernel chưa đẩy lên (thư mục lanes/ có nhưng Kaggle chưa có) hiện "chưa đẩy". --once: in một lần rồi thôi."""
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+    ks = entries("k1") + plan("seeded")
+
+    def status(k: dict) -> str:
+        out = kaggle(k["owner"], "kernels", "status", k["ref"])
+        m = re.search(r"KernelWorkerStatus\.(\w+)", out)
+        return m.group(1) if m else ("chưa đẩy" if "404" in out or "403" in out or "not found" in out.lower() else out.splitlines()[-1][:40])
+
+    while True:
+        with ThreadPoolExecutor(len(ks)) as pool:
+            sts = list(pool.map(status, ks))
+        lines = [time.strftime("%H:%M:%S")]
+        for k, st in zip(ks, sts):
+            phase = "K=1 chiều ngược" if "-k1-" in k["slug"] else "lượt 2-3"
+            lines.append(f"  {st:<10} {phase:<16} tin {k['range'][0]:>4}-{k['range'][1]:<5} {k['ref']}")
+        print("\n".join(lines), flush=True)
+        if "--once" in sys.argv:
+            break
+        time.sleep(5)
+
+
 if __name__ == "__main__":
-    cmd, phase = sys.argv[1], (sys.argv[2] if len(sys.argv) > 2 else "")
-    {"make": make, "push": push, "track": track, "fetch": fetch}.get(cmd, lambda _: merge())(phase)
+    cmd, phase = sys.argv[1], (sys.argv[2] if len(sys.argv) > 2 and not sys.argv[2].startswith("--") else "")
+    {"make": make, "push": push, "track": track, "fetch": fetch, "watch": watch}.get(cmd, lambda _: merge())(phase)

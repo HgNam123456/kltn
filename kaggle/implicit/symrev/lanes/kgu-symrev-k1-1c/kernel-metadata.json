@@ -1,0 +1,15 @@
+{
+  "id": "spamornahemail/kgu-symrev-k1-1c",
+  "title": "kgu-symrev-k1-1c",
+  "code_file": "kernel.py",
+  "language": "python",
+  "kernel_type": "script",
+  "is_private": true,
+  "enable_gpu": true,
+  "enable_internet": true,
+  "dataset_sources": [
+    "spamornahemail/llama-server-cuda"
+  ],
+  "competition_sources": [],
+  "kernel_sources": []
+}
