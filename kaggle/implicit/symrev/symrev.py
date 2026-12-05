@@ -62,7 +62,7 @@ def plan(phase: str) -> list[dict]:
 
 # Kernel dự phòng (cùng lát tin, tài khoản khác) khi kernel chính nằm lâu ở QUEUED: thư mục <slug>b, <slug>c trong lanes/.
 BACKUP = {"kgu-symrev-k1-1": ["hunghoang111445121", "spamornahemail"], "kgu-symrev-k1-4": ["quockhanhh05", "tqkhanh05"],
-          "kgu-symrev-s4": ["quockhanhh05"], "kgu-symrev-s7": ["luucuong", "hunghoang111445121"], "kgu-symrev-s8": ["ngocnam2005"],
+          "kgu-symrev-s4": ["quockhanhh05"], "kgu-symrev-s7": ["luucuong", "hunghoang111445121"], "kgu-symrev-s8": ["ngocnam2005"], "kgu-symrev-s5": ["quockhanhh05"],
           "kgu-symrev-s1": ["luucuong"], "kgu-symrev-s2": ["luucuong", "ngocnam2005"]}
 
 
